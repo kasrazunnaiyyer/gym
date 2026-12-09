@@ -368,7 +368,7 @@ function renderPlan() {
   const proj = projection();
   const ph = Math.max(0, plan.phase);
   // The next milestone the forecast reaches: a new phase, or a deload week.
-  const nextPhase = proj.find((d) => d.phase > ph);
+  const nextPhase = proj.find((d) => d.phase > ph && (d.type === "LIFT" || d.type === "TRAVEL"));
   const nextDeload = !(plan.deload && plan.deload.deload) && proj.find((d) => d.deload);
   const steps = [0, 1, 2, 3].map((k) => `<div class="pstep ${k < ph ? "done" : k === ph ? "on" : ""}"><i></i><span>${esc(PHASES[k].name)}</span></div>`).join("");
   const notes = [
