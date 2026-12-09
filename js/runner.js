@@ -101,66 +101,137 @@ export function startLift(sessionId, plan) {
   C.render();
 }
 
-// ---------- Rendering the session ----------
+// ---------- The guided session: one step on screen at a time ----------
+//
+// The order: the warm-up moves (an intro, then one screen per move), then each exercise: its
+// lighter warm-up sets, then one screen per working set, with the rest timer full screen in
+// between and the next exercise shown during the rest. An "if time" exercise asks first.
+// The step is worked out from the record every time, so a reopened app lands on the same step.
 
-function blockDone(rec, bi) {
-  return rec.sets.every((s) => s.b !== bi || s.done || rec.plan.blocks[bi].optional);
-}
 function blockComplete(rec, bi) {
   return rec.sets.filter((s) => s.b === bi).every((s) => s.done);
+}
+function blockClosed(rec, bi) {
+  return blockComplete(rec, bi) || (rec.plan.blocks[bi].optional && (rec.ui.opt || {})[bi] === "skip");
 }
 function firstOpenBlock(rec, from = 0) {
   const n = rec.plan.blocks.length;
   for (let k = 0; k < n; k++) {
     const bi = (from + k) % n;
-    if (!blockComplete(rec, bi)) return bi;
+    if (!blockClosed(rec, bi)) return bi;
   }
   return n;
 }
 const activeSlot = (rec, bi) => rec.sets.findIndex((s) => s.b === bi && !s.done);
+const restOn = (rec) => !!rec.ui.restUntil && rec.ui.restUntil > Date.now() - 1500;
+const exName = (id) => exInfo(id).short || exInfo(id).name;
+const warmKey = (bi, ii, k) => `${bi}-${ii}-${k}`;
+
+function stepOf(rec, ignoreRest = false) {
+  const p = rec.plan;
+  const u = rec.ui;
+  if (u.block === -1 && p.warmup && p.warmup.length) return u.wi === undefined || u.wi === null ? { t: "warm-intro" } : { t: "warm", i: Math.min(u.wi, p.warmup.length - 1) };
+  if (!ignoreRest && restOn(rec)) return { t: "rest" };
+  const n = p.blocks.length;
+  const bi = u.block >= 0 && u.block < n && !blockClosed(rec, u.block) ? u.block : firstOpenBlock(rec, Math.max(0, Math.min(u.block, n - 1)));
+  if (bi >= n) return { t: "end" };
+  const b = p.blocks[bi];
+  if (b.optional && !rec.sets.some((s) => s.b === bi && s.done) && !(u.opt || {})[bi]) return { t: "opt", b: bi };
+  const idx = activeSlot(rec, bi);
+  const s = rec.sets[idx];
+  const it = b.items[s.i];
+  if (b.type !== "circuit" && it.warm && it.warm.length && !rec.sets.some((x) => x.b === bi && x.i === s.i && x.done)) {
+    const k = it.warm.findIndex((_, k) => !(u.warm || {})[warmKey(bi, s.i, k)]);
+    if (k >= 0) return { t: "wset", b: bi, i: s.i, k, idx };
+  }
+  return { t: "set", b: bi, idx };
+}
+
+// Changes with every step, so the screen animates in once per step and not on every redraw.
+export function stepKey(rec) {
+  if (!rec || !rec.ui || !rec.plan) return "";
+  const s = stepOf(rec);
+  return [s.t, s.i, s.b, s.k, s.idx].join(":");
+}
 
 export function renderSession(rec) {
   const p = rec.plan;
-  const cur = rec.ui.block;
+  const u = rec.ui;
+  const st = stepOf(rec);
+  const here = st.t === "rest" ? stepOf(rec, true) : st;
+  const inWarm = here.t === "warm" || here.t === "warm-intro";
   const segs = [
-    ...(p.warmup && p.warmup.length ? [{ k: -1, pct: rec.ui.warmDone ? 1 : 0 }] : []),
+    ...(p.warmup && p.warmup.length ? [{ cur: inWarm, pct: u.warmFinished ? 1 : here.t === "warm" ? here.i / p.warmup.length : 0 }] : []),
     ...p.blocks.map((b, bi) => {
       const all = rec.sets.filter((s) => s.b === bi);
-      return { k: bi, pct: all.length ? all.filter((s) => s.done).length / all.length : 0, optional: b.optional };
+      const skipped = b.optional && (u.opt || {})[bi] === "skip";
+      return { cur: here.b === bi, pct: skipped ? 0 : all.length ? all.filter((s) => s.done).length / all.length : 0, opt: b.optional };
     }),
   ];
-  let body = "";
-  if (cur === -1) body = warmupCard(rec);
-  else if (cur >= p.blocks.length) body = endCard(rec);
-  else body = blockCard(rec, cur);
+  let body;
+  if (st.t === "warm-intro") body = warmIntro(rec);
+  else if (st.t === "warm") body = warmStep(rec, st.i);
+  else if (st.t === "rest") body = restStep(rec);
+  else if (st.t === "opt") body = optStep(rec, st.b);
+  else if (st.t === "wset") body = warmSetStep(rec, st);
+  else if (st.t === "set") body = setStep(rec, st);
+  else body = endStep(rec);
   return `<section class="screen session">
     <div class="sbar">
       <div class="row between">
-        <button class="icon-btn" data-act="session-menu" aria-label="Session menu">${SVG.close}</button>
-        <div class="grow" style="text-align:center"><div class="eyebrow">${esc(p.name)}${p.focus ? ` · ${esc(p.focus)}` : ""}</div></div>
-        <div class="clock" id="clock">${mmss((Date.now() - Date.parse(rec.start)) / 1000)}</div>
+        <button class="icon-btn" data-act="session-menu" aria-label="Stop or finish">${SVG.close}</button>
+        <div class="grow" style="text-align:center"><div class="eyebrow">${esc(p.name)}</div><div class="clock" id="clock">${mmss((Date.now() - Date.parse(rec.start)) / 1000)}</div></div>
+        <button class="icon-btn" data-act="overview" aria-label="The whole session">${SVG.list}</button>
       </div>
-      <div class="segs">${segs.map((s) => `<button data-act="goto-block" data-block="${s.k}" class="${s.k === cur ? "current" : ""}" aria-label="Go to part ${s.k + 2}"><i style="width:${Math.round(s.pct * 100)}%"></i></button>`).join("")}</div>
+      <button class="segs" data-act="overview" aria-label="The whole session">${segs.map((s) => `<span class="${s.cur ? "current" : ""}${s.opt ? " opt" : ""}"><i style="width:${Math.round(s.pct * 100)}%"></i></span>`).join("")}</button>
     </div>
-    ${body}
-    ${restDock(rec)}
+    <div class="step">${body}</div>
   </section>`;
 }
 
-function warmupCard(rec) {
-  const p = rec.plan;
-  const items = p.warmup.map((w, i) => {
-    const done = rec.ui.warm["w" + i];
-    return `<button class="pv" data-act="warm-item" data-k="w${i}">${thumb(w.ex)}<b>${esc(exInfo(w.ex).short || exInfo(w.ex).name)}</b><span class="pv-sets">${done ? "Done" : esc(w.text)}</span></button>`;
-  });
-  return `<div class="card">
-    <div class="eyebrow">Warm-up · 8 minutes</div>
-    <h2 class="card-title" style="margin:6px 0 10px">Get warm first</h2>
-    <div class="preview">${items.join("")}</div>
-    <p class="muted small" style="margin:6px 0 14px">Tap an item to see how it is done.${p.blocks[0] && p.blocks[0].items[0].warm && p.blocks[0].items[0].warm.length ? " The first exercise also gets two lighter sets." : ""}</p>
-    <button class="start" data-act="warm-done">Warm-up done</button>
-    <div style="text-align:center;margin-top:10px"><button class="btn quiet" data-act="warm-skip">Skip</button></div>
+function warmIntro(rec) {
+  const w = rec.plan.warmup;
+  const min = Math.max(3, Math.round(w.reduce((n, x) => n + (x.sec || 90), 0) / 60));
+  return `<div class="card stepcard">
+    <div class="eyebrow">First · warm-up</div>
+    <h1 class="step-title gradient">Get warm</h1>
+    <p class="muted" style="margin:0">${plural(w.length, "move")}, about ${min} minutes. One at a time: do it, tap Done, the next one comes up.</p>
+    <div class="wlist">${w.map((x) => `<button class="wrow" data-act="guide" data-ex="${x.ex}">${thumb(x.ex)}<div><b>${esc(exName(x.ex))}</b><span>${esc(x.text)}</span></div><i>${SVG.info}</i></button>`).join("")}</div>
+    <button class="start" data-act="warm-start">Start warm-up</button>
+    <button class="btn quiet block" data-act="warm-skip">Skip the warm-up</button>
   </div>`;
+}
+
+function warmLeft(rec, x) {
+  return x.sec - (Date.now() - (rec.ui.wAt || Date.now())) / 1000;
+}
+
+function warmStep(rec, i) {
+  const w = rec.plan.warmup;
+  const x = w[i];
+  const E1 = exInfo(x.ex);
+  const last = i === w.length - 1;
+  const dots = w.map((_, k) => `<i class="${k < i ? "done" : k === i ? "on" : ""}"></i>`).join("");
+  let media;
+  if (x.sec) {
+    const left = warmLeft(rec, x);
+    media = `<div class="bigring gold"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="45"/><circle class="prog" id="bigProg" cx="50" cy="50" r="45" stroke-dasharray="282.7" stroke-dashoffset="${282.7 * Math.max(0, Math.min(1, left / x.sec))}"/></svg>
+      <div class="inner">${thumb(x.ex)}<b id="bigT" style="font-size:clamp(2.4rem,12vw,3.4rem)">${left > 0 ? mmss(Math.ceil(left)) : "Done"}</b><span>${esc(x.text)}</span></div></div>`;
+  } else media = `<div class="step-pic">${thumb(x.ex)}</div><div class="target">${esc(x.text)}</div>`;
+  return `<div class="stepwrap">
+    <div class="dots">${dots}</div>
+    <div class="eyebrow center">Warm-up · ${i + 1} of ${w.length}</div>
+    <h1 class="phase-label easy" style="margin:0">${esc(exName(x.ex))}</h1>
+    ${media}
+    ${(x.cues || E1.cues || []).length ? `<ul class="cues">${(x.cues || E1.cues).slice(0, 2).map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
+    <button class="start${x.sec && warmLeft(rec, x) <= 0 ? " ready" : ""}" id="warmNext" data-act="warm-next">${last ? "Done, start lifting" : "Done, next"}</button>
+    <div class="row center"><button class="btn quiet" data-act="guide" data-ex="${x.ex}">How to do it</button><button class="btn quiet" data-act="warm-next" data-skip="1">Skip</button></div>
+  </div>`;
+}
+
+function toolBtns(it, bi, ii) {
+  const swap = (exInfo(it.ex).swaps || []).length || it.swapped ? `<button class="icon-btn" data-act="swap" data-block="${bi}" data-item="${ii}" aria-label="Swap exercise">${SVG.swap}</button>` : "";
+  return `<div class="ex-how row" style="gap:6px">${swap}<button class="icon-btn" data-act="guide" data-ex="${it.ex}" aria-label="How to do it">${SVG.info}</button></div>`;
 }
 
 function suggestionChip(it) {
@@ -193,161 +264,248 @@ function lastTime(id) {
   if (!h.length) return "";
   const last = h[0];
   const sets = last.sets.map((s) => (hasWeight(id) ? `${kg(s.w)}×${s.r}` : `${s.r}`)).join("  ");
-  return `<div class="muted small">Last time, ${esc(E.pretty(last.date).replace(/^\w+ /, ""))}: <b style="color:var(--ink);font-weight:500">${esc(sets)}</b></div>`;
+  return `<div class="muted small center">Last time, ${esc(E.pretty(last.date).replace(/^\w+ /, ""))}: <b style="color:var(--ink);font-weight:500">${esc(sets)}</b></div>`;
 }
 
-function setRow(rec, idx, opts = {}) {
-  const s = rec.sets[idx];
-  const id = s.ex;
-  const wt = hasWeight(id) && !opts.noWeight;
-  const isActive = opts.active;
-  const pr = rec.prs.find((x) => x.slot === idx);
-  const cls = ["setrow", wt ? "" : "nowt", s.done ? "done" : "", isActive ? "active" : "", pr ? "pr" : "", !s.done && !isActive ? "later" : ""].join(" ");
-  const label = opts.label ?? s.k + 1;
-  const W = `<div class="field"><input inputmode="decimal" enterkeyhint="next" autocomplete="off" data-in="w" data-idx="${idx}" value="${esc(kg(s.w))}" placeholder="–" aria-label="Weight"><label>${weightLabel(id)}</label></div>`;
-  const Rp = `<div class="field"><input inputmode="numeric" enterkeyhint="done" autocomplete="off" data-in="r" data-idx="${idx}" value="${esc(s.r ?? "")}" placeholder="–" aria-label="Reps"><label>${unitLabel(id)}</label></div>`;
-  const step = C.settings().steps?.[exInfo(id).load] ?? E.settingsWithDefaults(C.settings()).steps[exInfo(id).load] ?? 0;
-  const repStep = exInfo(id).unit === "sec" ? 5 : exInfo(id).unit === "m" ? 5 : 1;
-  const steppers =
-    isActive && !s.done
-      ? `<div class="steppers">${wt ? `<button data-act="step" data-idx="${idx}" data-f="w" data-d="${-(step || 1)}">−${kg(step || 1)}</button><button data-act="step" data-idx="${idx}" data-f="w" data-d="${step || 1}">+${kg(step || 1)}</button><span></span>` : ""}<button data-act="step" data-idx="${idx}" data-f="r" data-d="${-repStep}">−${repStep}</button><button data-act="step" data-idx="${idx}" data-f="r" data-d="${repStep}">+${repStep}</button></div>`
-      : "";
-  return `<div class="${cls}" data-row="${idx}">
-    <div class="sn">${pr ? "PR" : esc(label)}</div>
-    ${wt ? `${W}<div class="x">×</div>${Rp}` : Rp}
-    <button class="check" data-act="done" data-idx="${idx}" aria-label="${s.done ? "Undo set" : "Set done"}">${SVG.check}</button>
-    ${steppers}
+function dial(idx, f, v, label, step) {
+  const d = kg(step);
+  return `<div class="dial">
+    <button class="dial-btn" data-act="step" data-idx="${idx}" data-f="${f}" data-d="${-step}" aria-label="Minus ${d}">−<small>${d}</small></button>
+    <label class="dial-val"><input inputmode="${f === "w" ? "decimal" : "numeric"}" enterkeyhint="done" autocomplete="off" data-in="${f}" data-idx="${idx}" value="${esc(f === "w" ? kg(v) : (v ?? ""))}" placeholder="–" aria-label="${f === "w" ? "Weight" : "Reps"}"><span>${label}</span></label>
+    <button class="dial-btn" data-act="step" data-idx="${idx}" data-f="${f}" data-d="${step}" aria-label="Plus ${d}">+<small>${d}</small></button>
   </div>`;
 }
 
-function itemHead(it, b, compact) {
-  const E1 = exInfo(it.ex);
-  const meta = [
-    it.repsText ? `<span>${esc(it.repsText)}</span>` : `<span>${it.sets} × ${repRange(it.reps, E1.unit)}${E1.perSide ? " each side" : ""}</span>`,
-    b.type !== "circuit" && b.type !== "pair" ? `<span>Rest ${restText(b.rest)}</span>` : "",
-    suggestionChip(it),
-  ].join("");
-  if (compact)
-    return `<div class="next-up" style="grid-template-columns:56px 1fr auto">${thumb(it.ex, it.base)}<div><div style="font-weight:700">${esc(it.name)}</div><div class="ex-meta" style="margin-top:4px">${meta}</div></div>
-      <div class="row" style="gap:6px"><button class="icon-btn" data-act="guide" data-ex="${it.ex}" aria-label="How to do it">${SVG.info}</button>${(E1.swaps || []).length || it.swapped ? `<button class="icon-btn" data-act="swap" data-block="${b.index}" data-item="${b.items.indexOf(it)}" aria-label="Swap exercise">${SVG.swap}</button>` : ""}</div></div>`;
-  return meta;
+function setTrail(rec, bi, ii, cur) {
+  const list = rec.sets.map((s, i) => [s, i]).filter(([s]) => s.b === bi && s.i === ii);
+  if (list.length < 2) return "";
+  return `<div class="trail">${list
+    .map(([s, i]) =>
+      s.done
+        ? `<button class="tchip done${rec.prs.some((p) => p.slot === i) ? " pr" : ""}" data-act="redo" data-idx="${i}" aria-label="Change set ${s.k + 1}">${hasWeight(s.ex) && rec.plan.blocks[bi].type !== "circuit" ? `${kg(s.w)}×` : ""}${s.r}</button>`
+        : `<span class="tchip${i === cur ? " now" : ""}">${s.k + 1}</span>`,
+    )
+    .join("")}</div>`;
 }
 
-function blockCard(rec, bi) {
+function setStep(rec, st) {
   const p = rec.plan;
-  const b = p.blocks[bi];
-  const n = p.blocks.length;
-  const act = activeSlot(rec, bi);
-  const tag = b.type === "pair" ? "SUPERSET" : b.type === "circuit" ? "CIRCUIT" : `${bi + 1} OF ${n}`;
-  let html = "";
-  if (b.type === "single") {
-    const it = b.items[0];
-    const src = imgSrc(it.ex, it.base);
-    const rows = rec.sets.map((s, i) => (s.b === bi ? setRow(rec, i, { active: i === act }) : "")).join("");
-    const warm = it.warm && it.warm.length && !rec.sets.some((s) => s.b === bi && s.done) ? warmChips(rec, bi, it) : "";
-    html = `<article class="card ex-card">
-      <div class="ex-media">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">${tag}${b.optional ? " · IF TIME" : ""}</span>
-        <div class="ex-how row" style="gap:6px">${(exInfo(it.ex).swaps || []).length || it.swapped ? `<button class="icon-btn" data-act="swap" data-block="${bi}" data-item="0" aria-label="Swap exercise">${SVG.swap}</button>` : ""}<button class="icon-btn" data-act="guide" data-ex="${it.ex}" aria-label="How to do it">${SVG.info}</button></div></div>
-      <div class="ex-body">
-        <h1 class="ex-name">${esc(it.name)}</h1>
-        <div class="ex-meta">${itemHead(it, b, false)}<span>Stop ${esc(p.rirText)} reps short</span></div>
-        ${lastTime(it.ex)}
-        ${warm}
-        <div class="sets">${rows}</div>
-        ${blockFooter(rec, bi)}
-      </div>
-    </article>`;
-  } else if (b.type === "pair") {
-    const parts = b.items
-      .map((it, ii) => {
-        const rows = rec.sets.map((s, i) => (s.b === bi && s.i === ii ? setRow(rec, i, { active: i === act, label: `${String.fromCharCode(65 + ii)}${s.k + 1}` }) : "")).join("");
-        return `<div style="display:grid;gap:10px">${itemHead(it, b, true)}${lastTime(it.ex)}<div class="sets">${rows}</div></div>`;
-      })
-      .join(`<div style="height:1px;background:var(--line);margin:4px 0"></div>`);
-    html = `<article class="card" style="display:grid;gap:14px">
-      <div class="row between"><span class="pair-label">${tag} · ${n > 1 ? `${bi + 1} OF ${n}` : ""}</span><span class="muted small">A then B, rest ${restText(b.rest)}</span></div>
-      <div class="ex-meta"><span>Stop ${esc(p.rirText)} reps short</span></div>
-      ${parts}
-      ${blockFooter(rec, bi)}
-    </article>`;
-  } else {
-    const round = Math.min(b.rounds - 1, rec.sets.filter((s) => s.b === bi && s.done).length / b.items.length) | 0;
-    const rows = rec.sets
-      .map((s, i) => {
-        if (s.b !== bi || s.k !== round) return "";
-        const it = b.items[s.i];
-        return `<div style="display:grid;gap:6px"><div class="row" style="gap:10px">${thumb(it.ex, null, "")}<div class="grow"><b>${esc(it.short || it.name)}</b><div class="muted small">${esc(it.repsText)}${it.note ? ` · ${esc(it.note)}` : ""}</div></div><button class="icon-btn" data-act="guide" data-ex="${it.ex}" aria-label="How to do it">${SVG.info}</button></div>${setRow(rec, i, { active: i === act, label: s.i + 1, noWeight: true })}</div>`;
-      })
-      .join("");
-    html = `<article class="card" style="display:grid;gap:12px">
-      <div class="row between"><span class="pair-label">ROUND ${round + 1} OF ${b.rounds}</span><span class="muted small">No rest inside a round, ${b.rest} s after it</span></div>
-      ${rows}
-      ${blockFooter(rec, bi)}
-    </article>`;
+  const b = p.blocks[st.b];
+  const s = rec.sets[st.idx];
+  const it = b.items[s.i];
+  const E1 = exInfo(s.ex);
+  const circuit = b.type === "circuit";
+  const wt = hasWeight(s.ex) && !circuit;
+  const src = imgSrc(it.ex, it.base);
+  const total = rec.sets.filter((x) => x.b === st.b && x.i === s.i).length;
+  const tag = circuit ? `ROUND ${s.k + 1} OF ${b.rounds}` : `${st.b + 1} OF ${p.blocks.length}${b.optional ? " · IF TIME" : ""}`;
+  const label = circuit ? `Move ${s.i + 1} of ${b.items.length}` : b.type === "pair" ? `Superset ${s.i ? "B" : "A"} · set ${s.k + 1} of ${total}` : `Set ${s.k + 1} of ${total}`;
+  const target = circuit ? it.repsText : `${repRange(it.reps, E1.unit)}${E1.unit === "reps" ? " reps" : ""}${E1.perSide ? " each side" : ""}`;
+  let then = "";
+  if (b.type === "pair") {
+    const o = b.items[1 - s.i];
+    then = `<div class="then">${s.i === 0 ? `Then straight to ${esc(o.short || o.name)}, no rest between.` : `Rest comes after this one.`}</div>`;
+  } else if (circuit) {
+    const nx = b.items[s.i + 1];
+    then = `<div class="then">${nx ? `Then ${esc(nx.short || nx.name)}, no rest.` : `Last move of the round: ${b.rest} s rest after it.`}</div>`;
   }
-  return html;
+  const S1 = E.settingsWithDefaults(C.settings());
+  const wstep = (C.settings().steps || {})[E1.load] ?? S1.steps[E1.load] ?? 1;
+  const rstep = E1.unit === "sec" || E1.unit === "m" ? 5 : 1;
+  return `<article class="card ex-card setcard" data-row="${st.idx}">
+    <div class="ex-media">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">${tag}</span>${toolBtns(it, st.b, s.i)}</div>
+    <div class="ex-body">
+      <div class="eyebrow">${label}</div>
+      <h1 class="ex-name">${esc(it.name)}</h1>
+      <div class="ex-meta"><span>${esc(target)}</span>${circuit ? "" : `<span>Stop ${esc(p.rirText)} reps short</span>`}${s.k === 0 && !circuit ? suggestionChip(it) : ""}</div>
+      ${then}
+      ${s.k === 0 && !circuit && (it.suggestion || {}).basis === "new" && wt ? `<div class="findw">First time: start light, a weight you could lift about ${Math.max(...it.reps) + 3} times. Tap the number to type it. Next time the app sets it for you.</div>` : ""}
+      ${it.note ? `<div class="muted small">${esc(it.note)}</div>` : ""}
+      ${wt ? dial(st.idx, "w", s.w, weightLabel(s.ex), wstep || 1) : ""}
+      ${dial(st.idx, "r", s.r, unitLabel(s.ex), rstep)}
+      <button class="start" data-act="done" data-idx="${st.idx}">Done</button>
+      ${setTrail(rec, st.b, s.i, st.idx)}
+      ${circuit ? "" : lastTime(s.ex)}
+    </div>
+  </article>`;
 }
 
-function warmChips(rec, bi, it) {
-  const chips = it.warm
-    .map((w, k) => {
-      const key = `${bi}-${k}`;
-      const done = rec.ui.warm[key];
-      return `<button class="chip ${done ? "done" : ""}" data-act="warm-set" data-k="${key}">${k === 0 ? "Light" : "Lighter"} ${kg(w.w)} × ${w.r}</button>`;
-    })
-    .join("");
-  return `<div class="warm"><span class="muted small">Warm-up sets</span>${chips}</div>`;
+function warmSetStep(rec, st) {
+  const b = rec.plan.blocks[st.b];
+  const it = b.items[st.i];
+  const w = it.warm[st.k];
+  const src = imgSrc(it.ex, it.base);
+  return `<article class="card ex-card setcard">
+    <div class="ex-media">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">WARM-UP SET ${st.k + 1} OF ${it.warm.length}</span>${toolBtns(it, st.b, st.i)}</div>
+    <div class="ex-body">
+      <div class="eyebrow">Lighter first</div>
+      <h1 class="ex-name">${esc(it.name)}</h1>
+      <div class="bignum">${kg(w.w)}<small> kg${it.load === "db" ? " each" : ""}</small> <span class="muted">×</span> ${w.r}</div>
+      <p class="muted small center" style="margin:0">Easy and smooth, to groove the movement before the real sets. Nothing to log.</p>
+      <button class="start" data-act="wset-done" data-k="${warmKey(st.b, st.i, st.k)}">Done</button>
+      <button class="btn quiet block" data-act="wset-skip" data-block="${st.b}" data-item="${st.i}">Skip the warm-up sets</button>
+    </div>
+  </article>`;
 }
 
-function blockFooter(rec, bi) {
-  const p = rec.plan;
-  const complete = blockComplete(rec, bi);
-  const next = firstOpenBlock(rec, bi + 1);
-  if (!complete) {
-    if (p.blocks[bi].optional) return `<button class="btn quiet block" data-act="skip-block" data-block="${bi}">Skip, no time</button>`;
-    return "";
-  }
-  if (next >= p.blocks.length || next === bi) return `<button class="start" data-act="finish">Finish session</button>`;
-  const nb = p.blocks[next];
-  return `<button class="btn gold block" data-act="goto-block" data-block="${next}">Next: ${esc(nb.items.map((i) => i.short || i.name).join(" + "))}</button>`;
+function optStep(rec, bi) {
+  const b = rec.plan.blocks[bi];
+  const it = b.items[0];
+  const src = imgSrc(it.ex, it.base);
+  const sets = b.items.reduce((n, x) => n + x.sets, 0);
+  const min = Math.max(3, Math.round((sets * ((b.rest || 60) + 40)) / 60));
+  return `<article class="card ex-card">
+    <div class="ex-media">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">IF TIME</span>${toolBtns(it, bi, 0)}</div>
+    <div class="ex-body">
+      <div class="eyebrow">One more, if you have time</div>
+      <h1 class="ex-name">${esc(b.items.map((x) => x.name).join(" + "))}</h1>
+      <div class="ex-meta"><span>${it.sets} × ${repRange(it.reps, it.unit)}</span><span>About ${min} minutes</span></div>
+      <p class="muted small" style="margin:0">Extra work. Skipping it costs little.</p>
+      <button class="start" data-act="opt-do" data-block="${bi}">Do it</button>
+      <button class="btn quiet block" data-act="opt-skip" data-block="${bi}">Skip it</button>
+    </div>
+  </article>`;
 }
 
-function endCard(rec) {
+function endStep(rec) {
   const done = rec.sets.filter((s) => s.done).length;
-  return `<div class="card" style="text-align:center;display:grid;gap:12px">
-    <div class="eyebrow">All parts done</div>
-    <h2 class="display gradient" style="font-size:3rem;margin:0">${done} sets</h2>
+  const min = Math.max(1, Math.round((Date.now() - Date.parse(rec.start)) / 60000));
+  return `<div class="card stepcard center">
+    <div class="eyebrow">Every set done</div>
+    <h1 class="display gradient" style="font-size:4.2rem;margin:0">${done} sets</h1>
+    <p class="muted" style="margin:0">${min} minutes. Save it and see how it went.</p>
     <button class="start" data-act="finish">Finish session</button>
   </div>`;
 }
 
-function restDock(rec) {
-  const on = rec.ui.restUntil && rec.ui.restUntil > Date.now() - 2500;
-  const nxt = nextTargetText(rec);
-  return `<div class="restdock ${on ? "on" : ""}" id="rest">
-    <div class="rest-inner">
-      <div class="ring"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="44"/><circle class="prog" id="restProg" cx="50" cy="50" r="44" stroke-dasharray="276.5" stroke-dashoffset="0"/></svg><div class="t" id="restT">0:00</div></div>
-      <div style="display:grid;gap:10px">
-        <div><div class="eyebrow" style="color:var(--cyan)">Rest</div><div class="rest-next" id="restNext">${nxt}</div></div>
-        <div class="row"><button class="btn" data-act="rest-add" data-d="30">+30 s</button><button class="btn gold" data-act="rest-skip">Go</button></div>
-      </div>
-    </div>
+function restStep(rec) {
+  const u = rec.ui;
+  const left = (u.restUntil - Date.now()) / 1000;
+  const total = Math.max(1, u.restTotal);
+  return `<div class="stepwrap rest-step">
+    <div class="eyebrow center" style="color:var(--cyan)">Rest</div>
+    <div class="bigring${left <= 10 ? " warn" : ""}" id="restRing"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="45"/><circle class="prog" id="restProg" cx="50" cy="50" r="45" stroke-dasharray="282.7" stroke-dashoffset="${282.7 * (1 - Math.max(0, left) / total)}"/></svg>
+      <div class="inner"><b id="restT">${left > 0 ? mmss(Math.ceil(left)) : "GO"}</b><span>of ${esc(restText(total))}</span></div></div>
+    <div class="row center"><button class="btn" data-act="rest-add">+30 s</button><button class="btn gold" data-act="rest-skip">Skip rest</button></div>
+    ${nextCard(rec)}
+    <button class="btn quiet block" data-act="undo-last">Undo the last set</button>
   </div>`;
 }
 
-function nextTargetText(rec) {
-  const bi = rec.ui.block;
-  let idx = bi >= 0 && bi < rec.plan.blocks.length ? activeSlot(rec, bi) : -1;
-  if (idx < 0) {
-    const nb = firstOpenBlock(rec, Math.max(0, bi));
-    if (nb >= rec.plan.blocks.length) return "Last set done. Finish when ready.";
-    idx = activeSlot(rec, nb);
+function lastDoneSet(rec) {
+  let best = -1;
+  rec.sets.forEach((s, i) => {
+    if (s.done && (best < 0 || (s.t || "") >= (rec.sets[best].t || ""))) best = i;
+  });
+  return best;
+}
+
+function nextCard(rec) {
+  const st = stepOf(rec, true);
+  if (st.t === "end") return `<div class="card nextcard solo"><div><div class="eyebrow">Next</div><b>That was the last set.</b><div class="muted small">Finish when ready.</div></div></div>`;
+  const b = rec.plan.blocks[st.b];
+  if (st.t === "opt") return `<div class="card nextcard">${thumb(b.items[0].ex, b.items[0].base)}<div><div class="eyebrow">Next, if time</div><b>${esc(b.items.map((x) => x.short || x.name).join(" + "))}</b></div></div>`;
+  const s = rec.sets[st.idx];
+  const it = b.items[s.i];
+  const li = lastDoneSet(rec);
+  const same = li >= 0 && rec.sets[li].b === st.b && rec.sets[li].i === s.i;
+  const total = rec.sets.filter((x) => x.b === st.b && x.i === s.i).length;
+  const what =
+    st.t === "wset"
+      ? `Warm-up set: ${kg(it.warm[st.k].w)} kg × ${it.warm[st.k].r}`
+      : b.type === "circuit"
+        ? `Round ${s.k + 1} of ${b.rounds} · ${esc(it.repsText)}`
+        : `Set ${s.k + 1} of ${total}${hasWeight(s.ex) && s.w !== null && s.w !== undefined && s.w !== "" ? ` · ${kg(s.w)} kg × ${s.r ?? ""}` : s.r ? ` · ${s.r}` : ""}`;
+  if (same) return `<div class="card nextcard">${thumb(it.ex, it.base)}<div><div class="eyebrow">Next</div><b>${what}</b></div></div>`;
+  const src = imgSrc(it.ex, it.base);
+  return `<article class="card ex-card">
+    <div class="ex-media short">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">NEXT</span>${toolBtns(it, st.b, s.i)}</div>
+    <div class="ex-body" style="padding-top:0"><h2 class="ex-name" style="font-size:1.6rem">${esc(it.name)}</h2><div class="ex-meta"><span>${what}</span></div>
+    <div class="muted small">Walk over and set it up while you rest.</div></div>
+  </article>`;
+}
+
+function overviewSheet(rec) {
+  const p = rec.plan;
+  const u = rec.ui;
+  const here = stepOf(rec, true);
+  const done = rec.sets.filter((s) => s.done).length;
+  const rows = [];
+  if (p.warmup && p.warmup.length) {
+    const now = here.t === "warm" || here.t === "warm-intro";
+    rows.push(`<button class="option ovrow${now ? " now" : ""}" data-ov="-1">${thumb(p.warmup[0].ex)}<div><b>Warm-up</b><span>${now ? "Now" : u.warmFinished ? (u.warmDone ? "Done" : "Skipped") : "Not done yet"}</span></div></button>`);
   }
+  p.blocks.forEach((b, bi) => {
+    const all = rec.sets.map((s, i) => [s, i]).filter(([s]) => s.b === bi);
+    const d = all.filter(([s]) => s.done).length;
+    const skipped = b.optional && (u.opt || {})[bi] === "skip";
+    const name = esc(b.items.map((x) => x.short || x.name).join(" + "));
+    const pic = thumb(b.items[0].ex, b.items[0].base);
+    if (d === all.length) {
+      const chips = all.map(([s, i]) => `<button class="tchip done" data-redo="${i}" aria-label="Change this set">${hasWeight(s.ex) && b.type !== "circuit" ? `${kg(s.w)}×` : ""}${s.r}</button>`).join("");
+      rows.push(`<div class="option ovrow done">${pic}<div><b>${name}</b><span>Done · tap a set to change it</span><div class="trail" style="justify-content:flex-start;margin-top:6px">${chips}</div></div></div>`);
+      return;
+    }
+    const now = here.b === bi;
+    const state = skipped ? "Skipped · tap to do it" : now ? `Now · ${d} of ${all.length} sets` : d ? `${d} of ${all.length} sets` : `${plural(all.length, "set")}${b.optional ? " · if time" : ""}`;
+    rows.push(`<button class="option ovrow${now ? " now" : ""}" data-ov="${bi}">${pic}<div><b>${name}</b><span>${state}</span></div></button>`);
+  });
+  openSheet(`<div class="guide">
+    <div class="eyebrow">${esc(p.name)} · ${plural(done, "set")} done</div>
+    <h2>The whole session</h2>
+    <p class="muted small" style="margin:0">Machine taken? Tap another exercise to do it first. The order is not fixed.</p>
+    <div class="sheet-list">${rows.join("")}</div>
+    <button class="btn block" data-close>Back</button>
+  </div>`);
+  const body = $("#sheetBody");
+  $$("[data-ov]", body).forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const bi = +btn.dataset.ov;
+      if (bi === -1) {
+        u.block = -1;
+        u.wi = null;
+        u.warmFinished = false;
+      } else {
+        u.block = bi;
+        if (p.blocks[bi].optional) u.opt = { ...(u.opt || {}), [bi]: "do" };
+      }
+      u.restUntil = 0;
+      S.upsert(C.db, rec);
+      closeSheet();
+      FX.SFX.tap();
+      C.render();
+      window.scrollTo({ top: 0 });
+    }),
+  );
+  $$("[data-redo]", body).forEach((btn) =>
+    btn.addEventListener("click", () => {
+      closeSheet();
+      redoSet(rec, +btn.dataset.redo);
+    }),
+  );
+  return true;
+}
+
+async function redoSet(rec, idx) {
   const s = rec.sets[idx];
-  if (!s) return "";
-  const name = exInfo(s.ex).short || exInfo(s.ex).name;
-  const w = hasWeight(s.ex) && s.w !== null && s.w !== "" ? `${kg(s.w)} kg × ` : "";
-  return `Next: <b>${esc(name)}</b> · set ${s.k + 1} · ${w}${s.r ?? ""}`;
+  if (!s || !s.done) return;
+  const yes = await confirmSheet(`Change ${exName(s.ex)}, set ${s.k + 1}?`, "It comes back on screen with its numbers, to fix and tick again.", "Change it", "Cancel");
+  if (!yes || active() !== rec) return;
+  undoSet(rec, idx);
+}
+
+function undoSet(rec, idx) {
+  const s = rec.sets[idx];
+  s.done = false;
+  delete s.t;
+  rec.prs = rec.prs.filter((p) => p.slot !== idx);
+  rec.ui.block = s.b;
+  rec.ui.restUntil = 0;
+  lastToggle = Date.now();
+  FX.SFX.undo();
+  S.upsert(C.db, rec);
+  C.render();
+  window.scrollTo({ top: 0 });
 }
 
 // ---------- Session interactions ----------
@@ -373,14 +531,6 @@ export function onInput(e) {
 
 export function onFocus(e) {
   if (e.target.dataset && e.target.dataset.in) setTimeout(() => e.target.select && e.target.select(), 30);
-}
-
-function rerender(scrollToRow) {
-  C.render();
-  if (scrollToRow !== undefined) {
-    const el = document.querySelector(`[data-row="${scrollToRow}"]`);
-    if (el) el.scrollIntoView({ block: "center", behavior: "smooth" });
-  }
 }
 
 // A second tap right after a set is checked lands on whatever moved under the finger: ignore it.
@@ -411,37 +561,97 @@ export async function onAct(act, el) {
     }
     case "done":
       return toggleSet(rec, idx, el);
-    case "goto-block": {
-      rec.ui.block = +el.dataset.block;
+    case "overview":
+      FX.SFX.tap();
+      return overviewSheet(rec);
+    case "warm-start":
+      rec.ui.wi = 0;
+      rec.ui.wAt = Date.now();
+      S.upsert(C.db, rec);
+      FX.SFX.go();
+      sayWarm(rec);
+      C.render();
+      return true;
+    case "warm-next": {
+      const w = rec.plan.warmup;
+      const i = rec.ui.wi || 0;
+      rec.ui.warm = rec.ui.warm || {};
+      rec.ui.warm["w" + i] = el.dataset.skip ? "skip" : true;
+      if (i + 1 < w.length) {
+        rec.ui.wi = i + 1;
+        rec.ui.wAt = Date.now();
+        if (el.dataset.skip) FX.SFX.tap();
+        else FX.setDone(el, { n: i });
+        sayWarm(rec);
+      } else {
+        rec.ui.warmFinished = true;
+        rec.ui.warmDone = w.some((_, k) => rec.ui.warm["w" + k] === true);
+        rec.ui.block = firstOpenBlock(rec, 0);
+        FX.SFX.go();
+        FX.banner(rec.ui.warmDone ? "Warm. Now the work." : "Straight to the work");
+      }
+      S.upsert(C.db, rec);
+      C.render();
+      window.scrollTo({ top: 0 });
+      return true;
+    }
+    case "warm-skip":
+      rec.ui.warmFinished = true;
+      rec.ui.warmDone = false;
+      rec.ui.block = firstOpenBlock(rec, 0);
+      S.upsert(C.db, rec);
+      FX.SFX.go();
+      C.render();
+      return true;
+    case "wset-done": {
+      const key = el.dataset.k;
+      rec.ui.warm = rec.ui.warm || {};
+      rec.ui.warm[key] = true;
+      const [bi, ii] = key.split("-").map(Number);
+      const it = rec.plan.blocks[bi].items[ii];
+      const lastWarm = it.warm.every((_, k) => rec.ui.warm[warmKey(bi, ii, k)]);
+      // A short rest after the last lighter set, then the first real set.
+      if (lastWarm) {
+        rec.ui.restUntil = Date.now() + 45000;
+        rec.ui.restTotal = 45;
+        rec.ui.beeped = {};
+      }
+      lastToggle = Date.now();
+      FX.setDone(el, { n: 0 });
+      S.upsert(C.db, rec);
+      C.render();
+      window.scrollTo({ top: 0 });
+      return true;
+    }
+    case "wset-skip": {
+      const bi = +el.dataset.block;
+      const ii = +el.dataset.item;
+      rec.ui.warm = rec.ui.warm || {};
+      rec.plan.blocks[bi].items[ii].warm.forEach((_, k) => {
+        if (!rec.ui.warm[warmKey(bi, ii, k)]) rec.ui.warm[warmKey(bi, ii, k)] = "skip";
+      });
+      S.upsert(C.db, rec);
+      FX.SFX.tap();
+      C.render();
+      return true;
+    }
+    case "opt-do":
+    case "opt-skip": {
+      const bi = +el.dataset.block;
+      rec.ui.opt = { ...(rec.ui.opt || {}), [bi]: act === "opt-do" ? "do" : "skip" };
+      rec.ui.block = act === "opt-do" ? bi : firstOpenBlock(rec, bi + 1);
       S.upsert(C.db, rec);
       FX.SFX.tap();
       C.render();
       window.scrollTo({ top: 0 });
       return true;
     }
-    case "warm-item":
-      C.guide(rec.plan.warmup[+el.dataset.k.slice(1)].ex);
+    case "redo":
+      redoSet(rec, idx);
       return true;
-    case "warm-done":
-    case "warm-skip":
-      rec.ui.warmDone = act === "warm-done";
-      rec.ui.block = 0;
-      S.upsert(C.db, rec);
-      FX.SFX.go();
-      C.render();
-      return true;
-    case "warm-set":
-      rec.ui.warm[el.dataset.k] = !rec.ui.warm[el.dataset.k];
-      if (rec.ui.warm[el.dataset.k]) FX.setDone(el, { n: 1 });
-      S.upsert(C.db, rec);
-      el.classList.toggle("done", !!rec.ui.warm[el.dataset.k]);
-      return true;
-    case "skip-block": {
-      const bi = +el.dataset.block;
-      const next = firstOpenBlock(rec, bi + 1);
-      rec.ui.block = next === bi ? rec.plan.blocks.length : next;
-      S.upsert(C.db, rec);
-      C.render();
+    case "undo-last": {
+      const li = lastDoneSet(rec);
+      if (li >= 0) undoSet(rec, li);
       return true;
     }
     case "rest-add": {
@@ -451,13 +661,16 @@ export async function onAct(act, el) {
       rec.ui.restTotal = ended ? 30 : rec.ui.restTotal + 30;
       rec.ui.beeped = {};
       S.upsert(C.db, rec);
-      tick(true);
+      FX.SFX.tap();
+      C.render();
       return true;
     }
     case "rest-skip":
       rec.ui.restUntil = 0;
       S.upsert(C.db, rec);
-      $("#rest") && $("#rest").classList.remove("on");
+      FX.SFX.go();
+      C.render();
+      window.scrollTo({ top: 0 });
       return true;
     case "swap":
       return swapSheet(rec, +el.dataset.block, +el.dataset.item);
@@ -471,17 +684,12 @@ export async function onAct(act, el) {
 
 function toggleSet(rec, idx, el) {
   const s = rec.sets[idx];
+  if (!s) return true;
   if (s.done) {
-    lastToggle = Date.now();
-    s.done = false;
-    delete s.t;
-    rec.prs = rec.prs.filter((p) => p.slot !== idx);
-    FX.SFX.undo();
-    S.upsert(C.db, rec);
-    C.render();
+    undoSet(rec, idx);
     return true;
   }
-  const row = el.closest(".setrow");
+  const row = document.querySelector(`[data-row="${idx}"]`);
   if (row) {
     const wi = row.querySelector('[data-in="w"]');
     const ri = row.querySelector('[data-in="r"]');
@@ -498,6 +706,7 @@ function toggleSet(rec, idx, el) {
     nudge(row, E1.load === "assist" ? "Enter the assist first (0 if none)" : "Enter the weight first");
     return true;
   }
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
   lastToggle = Date.now();
   s.done = true;
   s.t = S.nowISO();
@@ -508,7 +717,7 @@ function toggleSet(rec, idx, el) {
   const it = b.items[s.i];
   const before = C.db.records.filter((r) => r.id !== rec.id);
   const sessionSets = rec.sets.filter((x) => x.done && x !== s);
-  const prHit = b.type === "circuit" ? null : E.checkPR(s.ex, s, before, sessionSets, { todayISO: rec.date, settings: C.settings(), range: it.reps });
+  const prHit = circuit ? null : E.checkPR(s.ex, s, before, sessionSets, { todayISO: rec.date, settings: C.settings(), range: it.reps });
   if (prHit) {
     rec.prs = rec.prs.filter((p) => p.ex !== s.ex);
     rec.prs.push({ ex: s.ex, slot: idx, type: prHit.type, text: prHit.text });
@@ -519,36 +728,26 @@ function toggleSet(rec, idx, el) {
   // Rest: none between the two halves of a superset or inside a circuit round.
   let rest = b.rest || 0;
   if (b.type === "pair" && s.i < b.items.length - 1 && rec.sets.some((x) => x.b === s.b && x.k === s.k && x.i > s.i && !x.done)) rest = 0;
-  if (b.type === "circuit") rest = s.i === b.items.length - 1 ? b.rest : 0;
-  const allDone = rec.sets.every((x) => x.done || rec.plan.blocks[x.b].optional);
+  if (circuit) rest = s.i === b.items.length - 1 ? b.rest : 0;
+  if (complete) rec.ui.block = firstOpenBlock(rec, s.b + 1);
+  const allDone = rec.ui.block >= rec.plan.blocks.length;
   if (allDone) rest = 0;
   rec.ui.restUntil = rest ? Date.now() + rest * 1000 : 0;
   rec.ui.restTotal = rest;
   rec.ui.beeped = {};
-  if (complete) {
-    const next = firstOpenBlock(rec, s.b + 1);
-    if (next !== s.b) rec.ui.block = next;
-  }
   S.upsert(C.db, rec);
 
-  const fxEl = row || el;
   let word = "";
-  if (prHit) FX.pr(fxEl, prHit.text);
-  else word = FX.setDone(fxEl, { last: complete, n: doneCount });
+  if (prHit) FX.pr(el, prHit.text);
+  else word = FX.setDone(el, { last: complete, n: doneCount });
   C.render();
-  // Keep the next set in view above the rest timer.
-  const next = document.querySelector(".setrow.active");
-  if (next && !complete) {
-    const r = next.getBoundingClientRect();
-    if (r.bottom > innerHeight - 200 || r.top < 90) next.scrollIntoView({ block: "center", behavior: "smooth" });
-  } else if (complete) window.scrollTo({ top: 0, behavior: "smooth" });
-  if (b.type === "pair" && !rest && !complete) toast(`Now ${b.items[(s.i + 1) % b.items.length].short || b.items[(s.i + 1) % b.items.length].name}`);
-  else if (word && !complete) toast(word, null, null, 1200);
-  if (complete && !allDone) {
-    const nb = rec.plan.blocks[rec.ui.block];
-    if (nb) FX.banner(`${b.type === "single" ? (it.short || it.name) : "Superset"} done`);
-  }
-  if (allDone) setTimeout(() => toast("Every set done. Finish when ready."), 900);
+  window.scrollTo({ top: 0 });
+  if (!rest && !complete && !allDone) {
+    const nx = stepOf(rec);
+    const ns = nx.idx !== undefined ? rec.sets[nx.idx] : null;
+    if (ns) toast(`Now ${exName(ns.ex)}`, null, null, 1600);
+  } else if (word && !complete) toast(word, null, null, 1200);
+  if (complete && !allDone) FX.banner(`${b.type === "single" ? it.short || it.name : b.type === "pair" ? "Superset" : "Circuit"} done`);
   tick(true);
   return true;
 }
@@ -690,36 +889,75 @@ export function tick(force) {
 function tickLift(rec) {
   const clock = $("#clock");
   if (clock) clock.textContent = mmss((Date.now() - Date.parse(rec.start)) / 1000);
-  const dock = $("#rest");
-  if (!dock || !rec.ui) return;
-  const left = (rec.ui.restUntil - Date.now()) / 1000;
-  if (rec.ui.restUntil && left > -2.5) {
-    dock.classList.add("on");
-    const total = Math.max(1, rec.ui.restTotal);
-    const t = $("#restT");
-    const prog = $("#restProg");
-    if (t) t.textContent = left > 0 ? mmss(Math.ceil(left)) : "GO";
-    if (prog) prog.setAttribute("stroke-dashoffset", String(276.5 * (1 - Math.max(0, left) / total)));
-    dock.classList.toggle("warn", left <= 10);
-    const sec = Math.ceil(left);
-    rec.ui.beeped = rec.ui.beeped || {};
-    if (sec <= 3 && sec >= 1 && !rec.ui.beeped[sec]) {
-      rec.ui.beeped[sec] = 1;
-      FX.SFX.count();
-      FX.buzz(30);
+  const u = rec.ui;
+  if (!u || !rec.plan) return;
+  if (u.block === -1) return tickWarm(rec);
+  if (!u.restUntil) return;
+  const left = (u.restUntil - Date.now()) / 1000;
+  if (left <= -1.5) {
+    // Rest is over: the next set comes up by itself.
+    u.restUntil = 0;
+    S.upsert(C.db, rec);
+    const typing = document.activeElement && document.activeElement.tagName === "INPUT";
+    if (!typing) {
+      C.render();
+      window.scrollTo({ top: 0 });
     }
-    if (left <= 0 && !rec.ui.beeped[0]) {
-      rec.ui.beeped[0] = 1;
-      FX.SFX.restDone();
-      FX.buzz([200, 80, 200]);
-    }
-  } else if (dock.classList.contains("on")) {
-    dock.classList.remove("on");
-    if (rec.ui.restUntil) {
-      rec.ui.restUntil = 0;
-      saveSoon(rec);
-    }
+    return;
   }
+  const total = Math.max(1, u.restTotal);
+  const t = $("#restT");
+  const prog = $("#restProg");
+  if (t) t.textContent = left > 0 ? mmss(Math.ceil(left)) : "GO";
+  if (prog) prog.setAttribute("stroke-dashoffset", String(282.7 * (1 - Math.max(0, left) / total)));
+  const ring = $("#restRing");
+  if (ring) ring.classList.toggle("warn", left <= 10);
+  const sec = Math.ceil(left);
+  u.beeped = u.beeped || {};
+  if (sec <= 3 && sec >= 1 && !u.beeped[sec]) {
+    u.beeped[sec] = 1;
+    FX.SFX.count();
+    FX.buzz(30);
+  }
+  if (left <= 0 && !u.beeped[0]) {
+    u.beeped[0] = 1;
+    FX.SFX.restDone();
+    FX.buzz([200, 80, 200]);
+  }
+}
+
+// A timed warm-up move (the bike): the ring fills, three beeps, then a call to move on.
+function tickWarm(rec) {
+  const u = rec.ui;
+  const x = u.wi !== undefined && u.wi !== null ? rec.plan.warmup[u.wi] : null;
+  if (!x || !x.sec) return;
+  const left = warmLeft(rec, x);
+  const t = $("#bigT");
+  if (t) t.textContent = left > 0 ? mmss(Math.ceil(left)) : "Done";
+  const prog = $("#bigProg");
+  if (prog) prog.setAttribute("stroke-dashoffset", String(282.7 * Math.max(0, Math.min(1, left / x.sec))));
+  u.said = u.said || {};
+  const key = "wt" + u.wi;
+  const sec = Math.ceil(left);
+  if (sec <= 3 && sec >= 1 && !u.said[key + sec]) {
+    u.said[key + sec] = 1;
+    FX.SFX.count();
+  }
+  if (left <= 0 && !u.said[key]) {
+    u.said[key] = 1;
+    FX.SFX.restDone();
+    FX.buzz([200, 80, 200]);
+    const nx = rec.plan.warmup[u.wi + 1];
+    FX.say(nx ? `Time. Next, ${exName(nx.ex)}.` : "Time. Warm-up done.");
+    const b = $("#warmNext");
+    if (b) b.classList.add("ready");
+    saveSoon(rec);
+  }
+}
+
+function sayWarm(rec) {
+  const x = rec.plan.warmup[rec.ui.wi];
+  if (x) FX.say(`${exName(x.ex)}. ${x.text.replace(/\bmin\b/g, "minutes")}.`);
 }
 
 // Elapsed seconds of a timed record, minus pauses.

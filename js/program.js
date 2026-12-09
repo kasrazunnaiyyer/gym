@@ -186,21 +186,15 @@ export const WEEK_TARGETS = {
   3: { lifts: 4, cardio: 2 },
 };
 
+// Each move: what to do (text, also read out), how long when it is timed (sec), and the two
+// things to get right (cues), shown on its own step of the guided warm-up.
+const BIKE = { ex: "bike", text: "5 min easy", sec: 300, cues: ["Easy pace: you can talk in full sentences.", "Let the heart rate climb slowly; no racing."] };
+const PULL_APART = { cues: ["Arms straight, band at chest height.", "Pull it to your chest and squeeze the shoulder blades together."] };
+const SQUAT = { ex: "bw_squat", text: "10 slow reps", cues: ["Sit down between your heels, chest up.", "Three seconds down, stand up tall."] };
 export const WARMUP = {
-  upper: [
-    { ex: "bike", text: "5 min easy" },
-    { ex: "band_pull_apart", text: "2 x 15" },
-  ],
-  lower: [
-    { ex: "bike", text: "5 min easy" },
-    { ex: "bw_squat", text: "10 slow reps" },
-    { ex: "leg_swing", text: "10 each way, each leg" },
-  ],
-  full: [
-    { ex: "bike", text: "5 min easy" },
-    { ex: "band_pull_apart", text: "15" },
-    { ex: "bw_squat", text: "10 slow reps" },
-  ],
+  upper: [BIKE, { ex: "band_pull_apart", text: "2 sets of 15", ...PULL_APART }],
+  lower: [BIKE, SQUAT, { ex: "leg_swing", text: "10 each way, each leg", cues: ["Hold a wall. Swing one leg forward and back, then side to side.", "Loose and relaxed, a little higher each swing."] }],
+  full: [BIKE, { ex: "band_pull_apart", text: "15 reps", ...PULL_APART }, SQUAT],
 };
 
 export const CARDIO = {

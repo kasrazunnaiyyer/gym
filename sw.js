@@ -1,6 +1,6 @@
 // Offline support: the app shell and images are cached, so the gym's poor signal never matters.
 // Bump VERSION with every release; the old cache is dropped when the new worker takes over.
-const VERSION = "gym-1.0.0-202612091702";
+const VERSION = "gym-1.1.0-202612091733";
 const SHELL = [
   "./",
   "index.html",

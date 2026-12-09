@@ -436,6 +436,29 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   };
 }
 
+// The plan ahead, for peeking: each day as the planner would set it if every planned day before it
+// were done as planned. A forecast, not a promise; tomorrow is re-planned from what really happened.
+export function projectPlan(history, fromISO, settings, days = 28, firstDay = {}) {
+  const hist = history.filter((r) => r.date <= fromISO);
+  const out = [];
+  for (let k = 0; k < days; k++) {
+    const iso = addDays(fromISO, k);
+    const plan = planToday(hist, iso, settings, k === 0 ? firstDay : {});
+    const t = plan.today;
+    const row = { date: iso, phase: plan.phase, deload: !!(plan.deload && plan.deload.deload), programWeek: plan.programWeek, ramp: k === 0 && plan.ramp && plan.ramp.active ? plan.ramp : null };
+    if (t.type === "DONE") {
+      const r = dayRecord(hist, iso);
+      out.push({ ...row, type: r.type, session: r.session, done: true });
+      continue;
+    }
+    out.push({ ...row, type: t.type, session: t.session });
+    const base = { id: `proj-${iso}`, status: "done", date: iso, start: `${iso}T07:00:00`, projected: true };
+    if (t.type === "LIFT") hist.push({ ...base, kind: t.session === "TRAVEL" ? "travel" : "lift", session: t.session, sets: [] });
+    else if (t.type === "EASY" || t.type === "INTERVALS") hist.push({ ...base, kind: "cardio", mode: t.type === "INTERVALS" ? "intervals" : "easy", minutes: 40 });
+  }
+  return out;
+}
+
 function weekStrip(history, todayISO, planned, mon, todayOverride) {
   const t = dn(todayISO);
   const out = [];

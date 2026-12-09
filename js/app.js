@@ -1,4 +1,4 @@
-// GOLDEN Gym: open it and it knows what today is. Screens: Today, the runners, Progress, Library.
+// GOLDEN Gym: open it and it knows what today is. Screens: Today, Plan, the runners, Progress, Library.
 
 import * as E from "./engine.js";
 import * as R from "./rewards.js";
@@ -12,7 +12,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.0.0";
+const APP_VERSION = "1.1.0";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -60,6 +60,7 @@ function render() {
   try {
     if (ui.finish) html = renderFinish();
     else if (rec) html = rec.kind === "cardio" ? RUN.renderCardio(rec) : rec.kind === "mobility" ? RUN.renderMobility(rec) : RUN.renderSession(rec);
+    else if (ui.tab === "plan") html = renderPlan();
     else if (ui.tab === "progress") html = renderProgress();
     else if (ui.tab === "library") html = renderLibrary();
     else html = renderToday();
@@ -71,10 +72,12 @@ function render() {
   }
   $("#app").innerHTML = html;
   // Animate in only when the screen changes, not on every redraw of the same one.
-  const key = ui.finish ? "finish" : rec ? `run:${rec.id}:${rec.ui ? rec.ui.block : ""}` : ui.tab;
+  const key = ui.finish ? "finish" : rec ? `run:${rec.id}:${RUN.stepKey(rec)}` : ui.tab;
   if (key !== ui.screenKey) {
+    const sameRun = rec && String(ui.screenKey || "").startsWith(`run:${rec.id}:`);
     ui.screenKey = key;
-    const first = $("#app").firstElementChild;
+    // Inside a session only the step slides in; the top bar stays put.
+    const first = (sameRun && $("#app .step")) || $("#app").firstElementChild;
     if (first) first.classList.add("enter");
   }
   $$("#tabs button").forEach((b) => b.setAttribute("aria-current", b.dataset.tab === ui.tab ? "page" : "false"));
@@ -141,11 +144,11 @@ function renderToday() {
     <div class="topbar"><div><div class="eyebrow">GOLDEN · Gym</div><div class="muted small">${esc(E.pretty(t))}${plan.programWeek > 0 ? ` · week ${plan.programWeek}` : ""}</div></div>
       <div class="row" style="gap:8px">${levelChip()}<button class="icon-btn" data-act="settings" aria-label="Settings">${SVG.gear}</button></div></div>
     ${hero(plan, day)}
-    ${altRow(plan, day)}
+    ${changeRow(plan, day)}
     ${plan.deload && plan.deload.deload ? checksCard(plan) : ""}
-    <div class="card"><div class="row between" style="margin-bottom:12px"><span class="eyebrow">This week</span>${plan.targets ? `<span class="muted small">${plan.liftsDone} of ${plan.targets.lifts} lifts · ${plan.cardioDone} of ${plan.targets.cardio} cardio</span>` : ""}</div>
-      <div class="weekstrip">${plan.week.map((d, i) => `<button class="${dayClass(d)}" data-act="day" data-i="${i}"><span class="dot">${glyph(d)}</span>${esc(d.day.toUpperCase())}</button>`).join("")}</div></div>
-    ${plan.phase >= 1 ? meterCard(plan) : ""}
+    <div class="card"><div class="row between" style="margin-bottom:12px"><span class="eyebrow">This week</span><button class="btn quiet small" style="min-height:30px;padding:0" data-tab="plan">Full plan ›</button></div>
+      <div class="weekstrip">${plan.week.map((d) => `<button class="${dayClass(d)}" data-act="peek" data-date="${d.date}" aria-label="${esc(dayText(d))}"><span class="dot">${glyph(d)}</span>${esc(d.day.toUpperCase())}</button>`).join("")}</div>
+      ${plan.targets ? `<div class="muted small" style="margin-top:10px;text-align:center">${plan.liftsDone} of ${plan.targets.lifts} lifts · ${plan.cardioDone} of ${plan.targets.cardio} cardio · tap a day to see it</div>` : ""}</div>
     ${mobilityCard(mobilityDone)}
     ${streakCard()}
     ${coachNudge()}
@@ -218,29 +221,52 @@ function previewRows(p) {
     .join("");
 }
 
-function altRow(plan, day) {
+// Everything that can change today, behind one button: each option says what it does.
+function changeOptions(plan, day) {
   const T = plan.today;
   const wd = E.wday(E.dn(plan.date));
-  const chips = [];
-  if (day.choice || day.shortSleep || day.trainSunday) chips.push(["plan", "Back to the plan"]);
-  if (T.type === "PRE") chips.push(["lift", "Start today instead"]);
+  const o = [];
+  if (day.choice || day.shortSleep || day.trainSunday) o.push(["plan", "Back to the plan", "Undo today's change."]);
+  if (T.type === "PRE") o.push(["lift", "Start today instead", "Do the first light session now."]);
   else if (T.type === "LIFT") {
-    if (!day.shortSleep) chips.push(["sleep", "Slept under 6 h"]);
-    if (day.choice !== "express") chips.push(["express", "Only 30 minutes"]);
-    if (day.choice !== "travel") chips.push(["travel", "No gym today"]);
-    if (day.choice !== "fullbody" && plan.phase >= 2) chips.push(["fullbody", "Full body instead"]);
-    chips.push(["rest", "Rest today"]);
+    if (!day.shortSleep) o.push(["sleep", "Slept under 6 hours", "Easy cardio today; the lift moves to another day."]);
+    if (day.choice !== "express") o.push(["express", "Only 30 minutes", "A short version with the main lifts."]);
+    if (day.choice !== "travel") o.push(["travel", "No gym today", "A 20-minute room circuit, no kit needed."]);
+    if (day.choice !== "fullbody" && plan.phase >= 2) o.push(["fullbody", "Full body instead", "One session for everything, when the week got broken up."]);
+    o.push(["rest", "Rest today", "The rest of the week re-plans around it."]);
   } else if (T.type === "EASY" || T.type === "INTERVALS") {
-    if (T.type === "INTERVALS" && !day.shortSleep) chips.push(["sleep", "Slept under 6 h"]);
-    chips.push(["lift", "Lift instead"], ["other", "Did a sport"], ["rest", "Rest today"]);
+    if (T.type === "INTERVALS" && !day.shortSleep) o.push(["sleep", "Slept under 6 hours", "Easy cardio instead of the intervals."]);
+    o.push(["lift", "Lift instead", "Do the next lifting session today."], ["other", "Did a sport", "Football, a swim, a hike: it counts as cardio."], ["rest", "Rest today", "The rest of the week re-plans around it."]);
   } else if (T.type === "REST") {
-    if (wd === 7 && !day.trainSunday) chips.push(["sunday", "Train today"]);
-    else if (day.choice !== "lift") chips.push(["lift", "Lift anyway"], ["cardio", "Easy cardio"]);
-    chips.push(["other", "Did a sport"]);
-  } else if (T.type === "DONE") chips.push(["other", "Add a sport"]);
-  if (plan.ramp && plan.ramp.gap >= 5 && T.type !== "DONE") chips.push(["unlogged", "Trained but didn't log"]);
-  if (!chips.length) return "";
-  return `<div class="alts" role="group" aria-label="Change today">${chips.map(([k, l]) => `<button class="chip" data-act="alt" data-k="${k}">${esc(l)}</button>`).join("")}</div>`;
+    if (wd === 7 && !day.trainSunday) o.push(["sunday", "Train today", "Sunday is off unless you want it."]);
+    else if (day.choice !== "lift") o.push(["lift", "Lift anyway", "Do the next lifting session today."], ["cardio", "Easy cardio", "30 to 45 minutes at talk pace."]);
+    o.push(["other", "Did a sport", "Football, a swim, a hike: it counts as cardio."]);
+  } else if (T.type === "DONE") o.push(["other", "Add a sport", "Log something else you did today."]);
+  if (plan.ramp && plan.ramp.gap >= 5 && T.type !== "DONE") o.push(["unlogged", "Trained but didn't log", "Add the days you trained, so the plan knows."]);
+  return o;
+}
+
+function changeRow(plan, day) {
+  if (!changeOptions(plan, day).length) return "";
+  const changed = day.choice || day.shortSleep || day.trainSunday;
+  return `<button class="btn quiet block change-btn" data-act="change-today">${changed ? "Today was changed · change it again" : "Something different today?"}</button>`;
+}
+
+function changeSheet() {
+  const t = today();
+  const day = db.days[t] || {};
+  const plan = ui.plan || E.planToday(db.records, t, settings(), day);
+  const opts = changeOptions(plan, day);
+  openSheet(`<div class="guide"><div class="eyebrow">Today</div><h2>What is different?</h2>
+    <p class="muted small" style="margin:0">Pick one. The plan adjusts the rest of the week by itself.</p>
+    <div class="sheet-list">${opts.map(([k, l, d]) => `<button class="option" data-alt="${k}"><b>${esc(l)}</b><span>${esc(d)}</span></button>`).join("")}</div>
+    <button class="btn block" data-close>Keep the plan</button></div>`);
+  $$("[data-alt]", $("#sheetBody")).forEach((b) =>
+    b.addEventListener("click", () => {
+      closeSheet();
+      altAction(b.dataset.alt);
+    }),
+  );
 }
 
 const METER_LABEL = { hams: "Hams, glutes", back: "Lats, back" };
@@ -308,6 +334,138 @@ function coachNudge() {
   return `<div class="card" style="display:grid;gap:10px"><span class="eyebrow">Coach</span><div>${plural(fresh, "session")} not sent to the coach yet. Until you send it, the log is only on this phone.</div><button class="btn gold" data-act="send">Send to coach</button></div>`;
 }
 
+// ---------- Plan: where you are, this week, the weeks ahead ----------
+
+function projection() {
+  const t = today();
+  const key = `${t}|${db.records.length}|${JSON.stringify(db.days[t] || {})}|${JSON.stringify(settings())}`;
+  if (ui.projKey !== key) {
+    ui.projKey = key;
+    ui.proj = E.projectPlan(db.records, t, settings(), 35, db.days[t] || {});
+  }
+  return ui.proj;
+}
+
+function dayName(d) {
+  if (d.type === "LIFT") return SESSIONS[d.session] ? SESSIONS[d.session].name : d.session === "TRAVEL" ? "Room circuit" : "Lifting";
+  return { TRAVEL: "Room circuit", EASY: "Easy cardio", INTERVALS: "Intervals 4×4", OTHER: "Sport", PRE: "Not started yet" }[d.type] || "Rest";
+}
+function daySub(d) {
+  if (d.type === "LIFT" && SESSIONS[d.session]) return `${SESSIONS[d.session].focus} · about ${SESSIONS[d.session].minutes} min`;
+  if (d.type === "LIFT" || d.type === "TRAVEL") return "20 minutes, no gym";
+  if (d.type === "EASY") return "30–45 min at talk pace";
+  if (d.type === "INTERVALS") return "40 min, 4 hard bouts";
+  if (d.type === "OTHER") return "Counts as cardio";
+  if (d.type === "PRE") return "The program starts soon";
+  return "Recover. Walking is fine.";
+}
+
+function renderPlan() {
+  const t = today();
+  const day = db.days[t] || {};
+  const plan = E.planToday(db.records, t, settings(), day);
+  ui.plan = plan;
+  const proj = projection();
+  const ph = Math.max(0, plan.phase);
+  // The next milestone the forecast reaches: a new phase, or a deload week.
+  const nextPhase = proj.find((d) => d.phase > ph);
+  const nextDeload = !(plan.deload && plan.deload.deload) && proj.find((d) => d.deload);
+  const steps = [0, 1, 2, 3].map((k) => `<div class="pstep ${k < ph ? "done" : k === ph ? "on" : ""}"><i></i><span>${esc(PHASES[k].name)}</span></div>`).join("");
+  const notes = [
+    nextPhase ? `${PHASES[nextPhase.phase].name} starts ${E.pretty(nextPhase.date).replace(/^(\w+) /, "$1 ")} if you keep to the plan.` : "",
+    plan.deload && plan.deload.deload ? "This is a deload week: lighter sets, and the three check numbers." : nextDeload ? `Next deload week: from ${E.pretty(E.isoOf(E.mondayOf(E.dn(nextDeload.date))))}.` : "",
+  ].filter(Boolean);
+
+  // This week, one row a day.
+  const rows = plan.week
+    .map((d) => {
+      const tag = d.status === "done" ? `<span class="dtag done">Done</span>` : d.isToday ? `<span class="dtag now">Today</span>` : "";
+      const past = d.status === "past";
+      return `<button class="dayrow ${dayClass(d).replace(/\bwd\b/, "")}" data-act="peek" data-date="${d.date}"><span class="dot">${past ? "" : glyph(d)}</span><div><b>${esc(E.pretty(d.date).split(" ")[0])}${past ? "" : ` · ${esc(dayName(d))}`}</b><span>${past ? "Nothing logged" : esc(daySub(d))}</span></div>${tag}</button>`;
+    })
+    .join("");
+
+  // The next four weeks as a calendar.
+  const mon = E.mondayOf(E.dn(t));
+  const weeks = [];
+  for (let w = 1; w <= 4; w++) {
+    const cells = [];
+    let deload = false;
+    let wk = 0;
+    for (let k = 0; k < 7; k++) {
+      const iso = E.isoOf(mon + w * 7 + k);
+      const d = proj.find((x) => x.date === iso) || { date: iso, type: "REST" };
+      deload = deload || d.deload;
+      wk = d.programWeek || wk;
+      const cls = d.type === "LIFT" || d.type === "TRAVEL" ? "lift" : ["EASY", "INTERVALS", "OTHER"].includes(d.type) ? "cardio" : "";
+      cells.push(`<button class="cal ${cls}" data-act="peek" data-date="${iso}" aria-label="${esc(E.pretty(iso))}: ${esc(dayName(d))}"><span>${+iso.slice(8)}</span><i>${cls ? glyph({ ...d, status: "planned" }) : ""}</i></button>`);
+    }
+    weeks.push(`<div class="calweek"><div class="calwk">${wk > 0 ? `Week ${wk}` : ""}${deload ? `<em>Deload</em>` : ""}</div><div class="calrow">${cells.join("")}</div></div>`);
+  }
+
+  return `<section class="screen">
+    <div class="topbar"><div><div class="eyebrow">Plan</div><div class="muted small">${plan.programWeek > 0 ? `Program week ${plan.programWeek}` : "Before week 1"}</div></div><button class="icon-btn" data-act="settings" aria-label="Settings">${SVG.gear}</button></div>
+    <div class="card" style="display:grid;gap:14px">
+      <span class="eyebrow">Where you are</span>
+      <div class="psteps">${steps}</div>
+      <div><b>${esc(PHASES[ph].name)}</b><div class="muted small">${esc(PHASES[ph].label)}</div></div>
+      ${notes.length ? `<ul class="reasons" style="margin:0">${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : ""}
+    </div>
+    <div class="card" style="display:grid;gap:4px"><div class="row between" style="margin-bottom:6px"><span class="eyebrow">This week</span>${plan.targets ? `<span class="muted small">${plan.liftsDone}/${plan.targets.lifts} lifts · ${plan.cardioDone}/${plan.targets.cardio} cardio</span>` : ""}</div>${rows}</div>
+    <div class="card" style="display:grid;gap:10px"><div class="row between"><span class="eyebrow">The next 4 weeks</span><span class="muted small">Tap a day</span></div>
+      <div class="calhead">${["M", "T", "W", "T", "F", "S", "S"].map((x) => `<span>${x}</span>`).join("")}</div>${weeks.join("")}
+      <div class="muted small">A forecast: if a day goes differently, the days after it move. The app always re-plans from what you actually did.</div></div>
+    ${plan.phase >= 1 ? meterCard(plan) : ""}
+    <div class="card" style="display:grid;gap:10px"><span class="eyebrow">How the plan works</span>
+      <ul class="reasons" style="margin:0"><li>Four lifting mornings and two cardio days a week. Sunday is off.</li><li>Miss a day and the week re-plans itself. Nothing is lost; just open the app.</li><li>Back after a break: the weights drop for you, then climb back over a few sessions.</li><li>Every eighth week is lighter (a deload), so the body catches up, and you record three check numbers.</li></ul>
+      <button class="btn quiet small" style="justify-self:start;padding:0;min-height:30px" data-act="explain" data-k="how">How each day is chosen ›</button></div>
+  </section>`;
+}
+
+// One day, opened from the week strip or the calendar: what was done, or what is planned.
+function peekDay(iso) {
+  const t = today();
+  const done = E.dayRecord(db.records, iso);
+  const head = (eyebrow, title, sub) => `<div class="eyebrow">${esc(eyebrow)}</div><h2>${esc(title)}</h2>${sub ? `<p class="muted" style="margin:0">${esc(sub)}</p>` : ""}`;
+  const when = iso === t ? "Today" : iso === E.addDays(t, 1) ? "Tomorrow" : E.pretty(iso);
+  let body;
+  if (done) {
+    const r = done.rec;
+    const lines = [];
+    if (r.kind === "lift" || r.kind === "travel") {
+      const by = new Map();
+      for (const s of (r.sets || []).filter((x) => x.done && !x.warm)) {
+        if (!by.has(s.ex)) by.set(s.ex, []);
+        by.get(s.ex).push(s.w !== null && s.w !== undefined && r.kind === "lift" ? `${kg(s.w)}×${s.r}` : `${s.r}`);
+      }
+      for (const [ex, sets] of by) lines.push(`<div class="pv" data-guide="${ex}">${thumb(ex)}<b>${esc(exInfo(ex).short || exInfo(ex).name)}</b><span class="pv-sets">${esc(sets.join("  "))}</span></div>`);
+    }
+    const what = r.kind === "lift" ? (SESSIONS[r.session] ? SESSIONS[r.session].name : "Lifting") : r.kind === "travel" ? "Room circuit" : r.kind === "other" ? r.activity || "Sport" : r.mode === "intervals" ? "Intervals 4×4" : "Easy cardio";
+    const bits = [r.minutes ? `${r.minutes} min` : "", r.sets && r.sets.length ? plural(r.sets.filter((x) => !x.warm).length, "set") : "", r.prs && r.prs.length ? plural(r.prs.length, "PR") : "", r.unlogged ? "added afterwards" : ""].filter(Boolean);
+    body = `${head(`${when} · done`, what, bits.join(" · "))}${lines.length ? `<div class="preview">${lines.join("")}</div>` : ""}`;
+  } else if (iso < t) {
+    body = `${head(when, "Nothing logged", "No session was recorded that day.")}`;
+  } else {
+    const p = iso === t ? { ...(ui.plan || E.planToday(db.records, t, settings(), db.days[t] || {})).today, phase: (ui.plan || {}).phase, deload: ui.plan && ui.plan.deload && ui.plan.deload.deload, ramp: ui.plan && ui.plan.ramp } : projection().find((d) => d.date === iso);
+    if (!p) body = head(when, "Too far ahead", "The plan looks five weeks ahead.");
+    else if (p.type === "LIFT" && p.session === "TRAVEL") body = `${head(when, "Room circuit", "20 minutes, no gym.")}<div class="preview">${TRAVEL.items.map((it) => `<div class="pv" data-guide="${it.ex}">${thumb(it.ex)}<b>${esc(exInfo(it.ex).short || exInfo(it.ex).name)}</b><span class="pv-sets">${esc(it.reps)}</span></div>`).join("")}</div>`;
+    else if (p.type === "LIFT" && SESSIONS[p.session]) {
+      const pr = E.prescribe(p.session, db.records, { todayISO: iso, phase: p.phase, ramp: iso === t ? p.ramp : null, deload: !!p.deload, settings: settings() });
+      const S1 = SESSIONS[p.session];
+      body = `${head(`${when}${p.deload ? " · deload" : ""}`, S1.name, `${S1.focus} · about ${S1.minutes} min · stop ${pr.rirText} reps short`)}
+        <div class="preview">${previewRows(pr)}</div>
+        ${iso === t ? "" : `<p class="muted small" style="margin:0">A forecast. The weights are set on the day, from your last sessions.</p>`}`;
+    } else if (p.type === "EASY") {
+      const c = E.cardioFor("EASY", Math.max(1, p.phase || 1), iso, settings());
+      body = head(when, "Easy cardio", `${c.range[0]}–${c.range[1]} minutes on any machine, at a pace where you can still talk.`);
+    } else if (p.type === "INTERVALS") body = head(when, "Intervals 4×4", "10 minutes easy, then 4 hard bouts of 4 minutes with 3 easy minutes between, then 5 minutes easy.");
+    else if (p.type === "PRE") body = head(when, "Not started yet", "The program starts with a light first session.");
+    else body = head(when, "Rest", E.wday(E.dn(iso)) === 7 ? "Sunday off. Walking is always fine." : "A recovery day. Sleep and protein do the work.");
+  }
+  openSheet(`<div class="guide">${body}<button class="btn block" data-close>Close</button></div>`);
+  $$("[data-guide]", $("#sheetBody")).forEach((b) => b.addEventListener("click", () => openGuide(b.dataset.guide)));
+}
+
 // ---------- Actions ----------
 
 async function appAct(act, el) {
@@ -324,11 +482,12 @@ async function appAct(act, el) {
     }
     case "alt":
       return altAction(el.dataset.k);
-    case "day": {
-      const d = ui.plan && ui.plan.week[+el.dataset.i];
-      if (d) toast(dayText(d));
-      return;
-    }
+    case "change-today":
+      FX.SFX.tap();
+      return changeSheet();
+    case "peek":
+      FX.SFX.tap();
+      return peekDay(el.dataset.date);
     case "guide":
       return openGuide(el.dataset.ex);
     case "mobility":
