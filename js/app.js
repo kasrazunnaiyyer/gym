@@ -5,14 +5,15 @@ import * as R from "./rewards.js";
 import * as FX from "./fx.js";
 import * as S from "./store.js";
 import * as RUN from "./runner.js";
+import * as L from "./load.js";
 import { EXERCISES, GROUPS, METER, ex as exInfo } from "./exercises.js";
 import { SESSIONS, CARDIO, MOBILITY, TRAVEL, CHECKS, PHASES, PROGRAM_VERSION } from "./program.js";
 import { GAP_TIERS, DELOAD } from "./rules.js";
 import { FACTS } from "./facts.js";
-import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack } from "./ui.js";
+import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.1.0";
+const APP_VERSION = "1.2.0";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -44,7 +45,12 @@ RUN.init({
   render,
   guide: openGuide,
   finishScreen,
+  bodyweightSheet,
 });
+const SD = () => E.settingsWithDefaults(settings());
+const UNIT = () => SD().unit;
+// Body weight reads like a scale: tenths of a kg, half pounds.
+const bwNum = (kgVal, U) => (U === "lb" ? String(Math.round((kgVal / L.LB) * 2) / 2) : String(Math.round(kgVal * 10) / 10));
 
 // ---------- Render ----------
 
@@ -213,7 +219,7 @@ function previewRows(p) {
   return p.blocks
     .flatMap((b) =>
       b.items.map((it, ii) => {
-        const w = it.suggestion && it.suggestion.w !== null && it.suggestion.w !== undefined && it.load !== "none" && it.load !== "bodyweight" ? ` · ${kg(it.suggestion.w)} kg${it.load === "assist" ? " assist" : ""}` : "";
+        const w = it.suggestion && it.suggestion.w !== null && it.suggestion.w !== undefined && it.load !== "none" && it.load !== "bodyweight" ? ` · ${L.withU(it.suggestion.w, L.unitOf(it.ex, SD()))}${it.load === "assist" ? " assist" : ""}` : "";
         const mark = b.type === "pair" ? `<span class="pair-mark">${ii ? "B" : "A"}</span>` : "";
         return `<button class="pv" data-act="guide" data-ex="${it.ex}">${thumb(it.ex, it.base)}<b>${mark}${esc(it.short || it.name)}${b.optional ? ' <span class="muted small">if time</span>' : ""}</b><span class="pv-sets">${it.sets} × ${repRange(it.reps, it.unit)}${w}</span></button>`;
       }),
@@ -436,7 +442,7 @@ function peekDay(iso) {
       const by = new Map();
       for (const s of (r.sets || []).filter((x) => x.done && !x.warm)) {
         if (!by.has(s.ex)) by.set(s.ex, []);
-        by.get(s.ex).push(s.w !== null && s.w !== undefined && r.kind === "lift" ? `${kg(s.w)}×${s.r}` : `${s.r}`);
+        by.get(s.ex).push(s.w !== null && s.w !== undefined && r.kind === "lift" && L.hasWeight(s.ex) ? `${L.num(s.w, L.unitOf(s.ex, SD()))}×${s.r}` : `${s.r}`);
       }
       for (const [ex, sets] of by) lines.push(`<div class="pv" data-guide="${ex}">${thumb(ex)}<b>${esc(exInfo(ex).short || exInfo(ex).name)}</b><span class="pv-sets">${esc(sets.join("  "))}</span></div>`);
     }
@@ -498,6 +504,13 @@ async function appAct(act, el) {
       return checksSheet();
     case "settings":
       return settingsSheet();
+    case "bodyweight":
+      FX.SFX.tap();
+      return bodyweightSheet();
+    case "records-all":
+      ui.recordsAll = true;
+      render();
+      return;
     case "explain-sets":
       return explainSheet("sets");
     case "explain":
@@ -590,13 +603,14 @@ function renderFinish() {
   const st = R.streakState(db.records, r.date);
   const tiles = [];
   if (r.kind === "lift" || r.kind === "travel") {
-    const vol = r.sets.reduce((v, s) => v + (s.w || 0) * (s.r || 0), 0);
+    const U = UNIT();
+    const vol = L.toU(r.sets.reduce((v, s) => v + (EXERCISES[s.ex] && EXERCISES[s.ex].load !== "assist" ? (s.w || 0) * (s.r || 0) : 0), 0), U);
     tiles.push([`${r.sets.length}${r.plannedSets ? `/${r.plannedSets}` : ""}`, "sets"], [`${r.minutes}`, "minutes"]);
-    if (vol) tiles.push([vol >= 10000 ? `${(vol / 1000).toFixed(1)}t` : `${Math.round(vol)}`, "kg moved"]);
+    if (vol) tiles.push([vol >= 10000 ? `${(vol / 1000).toFixed(1)}k` : `${Math.round(vol)}`, `${U} moved`]);
     if (r.prs.length) tiles.push([`${r.prs.length}`, r.prs.length === 1 ? "PR" : "PRs"]);
   } else if (r.kind === "check") {
     for (const c of CHECKS) if (r.values && r.values[c.id] !== undefined) tiles.push([`${r.values[c.id]}`, c.label.toLowerCase()]);
-    if (r.values && r.values.bodyweight !== undefined) tiles.push([`${r.values.bodyweight}`, "kg body weight"]);
+    if (r.values && r.values.bodyweight !== undefined) tiles.push([bwNum(r.values.bodyweight, UNIT()), `${UNIT()} body weight`]);
   } else tiles.push([`${r.minutes || 0}`, "minutes"]);
   tiles.push([`+${rw.xp}`, f.lucky ? "XP, doubled" : "XP"]);
   const prs = (r.prs || []).map((p, i) => `<div class="pr-item" style="animation-delay:${0.3 + i * 0.12}s"><b>PR</b><div><div style="font-weight:700">${esc(exInfo(p.ex).short || exInfo(p.ex).name)}</div><div class="muted small">${esc(p.text)}</div></div></div>`).join("");
@@ -691,10 +705,15 @@ function renderProgress() {
     <div class="stat-trio">
       <div class="stat"><b>${s.lifts}</b><span>lifting sessions</span></div>
       <div class="stat"><b>${s.prs}</b><span>personal records</span></div>
-      <div class="stat"><b>${s.volume >= 10000 ? Math.round(s.volume / 1000) : s.volume}</b><span>${s.volume >= 10000 ? "tonnes moved" : "kg moved"}</span></div>
+      ${(() => {
+        const U = UNIT();
+        const v = Math.round(L.toU(s.volume, U));
+        return `<div class="stat"><b>${v >= 10000 ? Math.round(v / 1000) + "k" : v}</b><span>${U} moved</span></div>`;
+      })()}
     </div>
+    ${bodyweightCard(t)}
+    ${recordsCard(t)}
     ${heatmap(t)}
-    ${keyLifts(t)}
     ${checksTable()}
     <div class="card"><div class="row between" style="margin-bottom:12px"><span class="eyebrow">Badges</span><span class="muted small">${got.size} of ${R.BADGES.length}</span></div>
       <div class="badges">${[...R.BADGES].sort((a, b) => (got.has(b.id) ? 1 : 0) - (got.has(a.id) ? 1 : 0)).map((b) => `<div class="badge ${got.has(b.id) ? "got" : ""}" title="${esc(b.desc)}"><div class="medal ${got.has(b.id) ? "" : "locked"}">${esc(badgeGlyph(b))}</div>${esc(b.name)}</div>`).join("")}</div></div>
@@ -721,22 +740,89 @@ function heatmap(t) {
     <div class="heat">${cells.join("")}</div></div>`;
 }
 
-function keyLifts(t) {
-  const S1 = E.settingsWithDefaults(settings());
-  const rows = [];
-  for (const id of KEY_LIFTS) {
-    const hist = E.exerciseHistory(db.records, id, E.addDays(t, 1));
-    if (!hist.length) continue;
-    const eff = (w) => (EXERCISES[id].load === "assist" ? S1.bodyweight - (w || 0) : w || 0);
-    const pts = hist
+// His best set on every exercise he has done, with the trend of his estimated max (weights) or reps.
+function recordsCard(t) {
+  const S1 = SD();
+  const lifts = db.records.filter((r) => r.status === "done" && r.kind === "lift");
+  const lastOn = new Map();
+  for (const r of lifts)
+    for (const s of r.sets || [])
+      if (s.done && !s.warm && EXERCISES[s.ex] && EXERCISES[s.ex].load !== "none" && r.date > (lastOn.get(s.ex) || "")) lastOn.set(s.ex, r.date);
+  if (!lastOn.size) return `<div class="card"><span class="eyebrow">Your records</span><div class="empty">Your best set on every exercise shows here after the first session.</div></div>`;
+  const recent = new Set(lifts.filter((r) => E.dn(t) - E.dn(r.date) <= 7).flatMap((r) => (r.prs || []).map((p) => p.ex)));
+  const ids = [...lastOn.keys()].sort((a, b) => lastOn.get(b).localeCompare(lastOn.get(a)) || (KEY_LIFTS.indexOf(a) + 99) % 99 - (KEY_LIFTS.indexOf(b) + 99) % 99);
+  const rows = ids.map((id) => {
+    const best = L.bestOf(id, db.records, S1);
+    if (!best) return "";
+    const u = L.unitOf(id, S1);
+    const weighted = L.WEIGHT_LOADS.has(EXERCISES[id].load) && (EXERCISES[id].unit || "reps") === "reps";
+    const pts = E.exerciseHistory(db.records, id, E.addDays(t, 1))
       .slice(0, 14)
       .reverse()
-      .map((h) => Math.max(...h.sets.map((s) => E.e1rm(eff(s.w), Math.min(s.r, 12)))));
-    const bestSet = hist.flatMap((h) => h.sets).sort((a, b) => E.e1rm(eff(b.w), Math.min(b.r, 12)) - E.e1rm(eff(a.w), Math.min(a.r, 12)))[0];
-    rows.push(`<button class="lift-row" data-act="guide" data-ex="${id}">${thumb(id)}<div><div style="font-weight:700;font-size:.92rem">${esc(exInfo(id).short || exInfo(id).name)}</div><div class="best">Best ${EXERCISES[id].load === "assist" ? `${kg(bestSet.w)} kg assist` : `${kg(bestSet.w)} kg`} × ${bestSet.r}</div></div>${spark(pts)}</button>`);
-  }
-  if (!rows.length) return `<div class="card"><span class="eyebrow">Key lifts</span><div class="empty">Your lifts show here after the first sessions.</div></div>`;
-  return `<div class="card"><div class="eyebrow" style="margin-bottom:6px">Key lifts · estimated max</div>${rows.join("")}</div>`;
+      .map((h) => Math.max(...h.sets.map((s) => (weighted ? E.e1rm(L.effective(EXERCISES[id], s.w, S1), Math.min(s.r || 0, 12)) : s.r || 0))));
+    return `<button class="lift-row" data-act="guide" data-ex="${id}">${thumb(id)}<div><div style="font-weight:700;font-size:.92rem">${esc(exInfo(id).short || exInfo(id).name)}${recent.has(id) ? ' <span class="prtag">PR</span>' : ""}</div><div class="best">Best ${esc(RUN.fmtSet(id, best.w, best.r, best.u))} · ${esc(shortDate(best.date, t))}</div></div>${spark(pts)}</button>`;
+  });
+  const all = rows.filter(Boolean);
+  const shown = ui.recordsAll ? all : all.slice(0, 8);
+  const more = all.length > shown.length ? `<button class="btn quiet block" data-act="records-all">Show all ${all.length}</button>` : "";
+  return `<div class="card"><div class="row between" style="margin-bottom:6px"><span class="eyebrow">Your records</span><span class="muted small">best set · trend</span></div>${shown.join("")}${more}</div>`;
+}
+
+// Body weight: what he tells the app. It sets the first guesses and the assisted pull-ups.
+function bodyweightCard(t) {
+  const S1 = SD();
+  const U = S1.unit;
+  const log = (settings().bwLog || []).filter((x) => x && x.d && x.kg > 0).sort((a, b) => (a.d < b.d ? -1 : 1));
+  const set = !!(settings()._t || {}).bodyweight || log.length;
+  const lastD = log.length ? log[log.length - 1].d : null;
+  return `<button class="card bw-card" data-act="bodyweight">
+    <div><div class="eyebrow">Body weight</div>
+      <div class="bw-num">${set ? esc(bwNum(S1.bodyweight, U)) : "–"}<small> ${U}</small></div>
+      <div class="muted small">${set ? (lastD ? `Updated ${esc(shortDate(lastD, t))}` : "From Settings") : "Tell the app, for the first guesses"} · tap to update</div></div>
+    ${log.length >= 2 ? spark(log.slice(-20).map((x) => x.kg)) : ""}
+  </button>`;
+}
+
+function setBodyweight(kgVal) {
+  const t = today();
+  const log = (settings().bwLog || []).filter((x) => x && x.d !== t);
+  log.push({ d: t, kg: kgVal });
+  setSettings({ bodyweight: kgVal, bwLog: log.slice(-200) });
+}
+
+function bodyweightSheet(after) {
+  const S1 = SD();
+  const U = S1.unit;
+  const step = U === "lb" ? 1 : 0.5;
+  openSheet(`<div class="guide"><div class="eyebrow">Body weight</div><h2>What do you weigh?</h2>
+    <p class="muted small" style="margin:0">In the morning, before eating, gives the steadiest number. It sets the first guesses for new exercises and the assisted pull-ups.</p>
+    <div class="dial">
+      <button class="dial-btn" data-bwd="${-step}" aria-label="Minus ${step}">−<small>${step}</small></button>
+      <div class="dial-val"><input id="bwIn" inputmode="decimal" enterkeyhint="done" autocomplete="off" value="${esc(bwNum(S1.bodyweight, U))}" aria-label="Body weight"><span>${U.toUpperCase()}</span></div>
+      <button class="dial-btn" data-bwd="${step}" aria-label="Plus ${step}">+<small>${step}</small></button>
+    </div>
+    <button class="start" id="bwSave">Save</button>
+    <button class="btn quiet block" data-close>Cancel</button></div>`);
+  const body = $("#sheetBody");
+  const inp = $("#bwIn", body);
+  $$("[data-bwd]", body).forEach((b) =>
+    b.addEventListener("click", () => {
+      const v = Number(inp.value.replace(",", ".")) || 0;
+      inp.value = String(Math.max(0, Math.round((v + Number(b.dataset.bwd)) * 10) / 10));
+      FX.SFX.tap();
+    }),
+  );
+  $("#bwSave", body).addEventListener("click", () => {
+    const v = Number(inp.value.replace(",", "."));
+    const kgVal = L.fromU(v, U);
+    if (!(kgVal >= 30 && kgVal <= 300)) return toast(`Enter a body weight in ${U}.`);
+    setBodyweight(kgVal);
+    closeSheet();
+    FX.SFX.tap();
+    toast(`Body weight: ${bwNum(kgVal, U)} ${U}`);
+    if (after) after();
+    else render();
+  });
 }
 
 function spark(pts) {
@@ -752,8 +838,9 @@ function spark(pts) {
 function checksTable() {
   const checks = db.records.filter((r) => r.kind === "check" && r.status === "done").sort((a, b) => (a.date < b.date ? 1 : -1));
   if (!checks.length) return "";
-  const cols = [...CHECKS.map((c) => ({ id: c.id, head: c.short || c.label })), { id: "bodyweight", head: "kg" }];
-  const cell = (r, id) => (r.values && r.values[id] !== undefined && r.values[id] !== null ? r.values[id] : "–");
+  const U = UNIT();
+  const cols = [...CHECKS.map((c) => ({ id: c.id, head: c.short || c.label })), { id: "bodyweight", head: U }];
+  const cell = (r, id) => (r.values && r.values[id] !== undefined && r.values[id] !== null ? (id === "bodyweight" ? bwNum(r.values[id], U) : r.values[id]) : "–");
   const year = (r) => (r.date.slice(0, 4) === today().slice(0, 4) ? r.date.slice(5) : r.date.slice(2));
   return `<div class="card"><div class="eyebrow" style="margin-bottom:8px">Check numbers</div><table class="mini"><thead><tr><th>Date</th>${cols.map((c) => `<th>${esc(c.head)}</th>`).join("")}</tr></thead>
     <tbody>${checks.map((r) => `<tr><td>${esc(year(r))}</td>${cols.map((c) => `<td>${esc(cell(r, c.id))}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`;
@@ -883,12 +970,20 @@ function openGuide(id) {
   if (!e) return;
   const src = imgSrc(id, (e.swaps || [])[0]);
   const S1 = E.settingsWithDefaults(settings());
+  const u = L.unitOf(id, S1);
   const hist = E.exerciseHistory(db.records, id, E.addDays(today(), 1)).slice(0, 6);
-  const wt = ["db", "machine", "cable", "barbell", "assist"].includes(e.load);
+  const wt = L.hasWeight(id);
+  const best = L.bestOf(id, db.records, S1);
+  const mine = best
+    ? `<div><h4>Your best</h4><div class="nums"><div class="nrow today"><span>Best</span><b>${esc(RUN.fmtSet(id, best.w, best.r, best.u))}</b><i>${esc(shortDate(best.date, today()))}</i></div></div></div>`
+    : "";
   const table = hist.length
     ? `<div><h4>Your last sessions</h4><table class="mini"><tbody>${hist
-        .map((h) => `<tr><td>${esc(E.pretty(h.date).replace(/^\w+ /, ""))}</td><td>${esc(h.sets.map((s) => (wt ? `${kg(s.w)}×${s.r}` : `${s.r}`)).join("  "))}</td></tr>`)
+        .map((h) => `<tr><td>${esc(E.pretty(h.date).replace(/^\w+ /, ""))}</td><td>${esc(h.sets.map((s) => (wt && s.w !== null && s.w !== undefined ? `${L.num(s.w, s.u === "lb" ? "lb" : "kg")}${(s.u === "lb" ? "lb" : "kg") !== u ? (s.u === "lb" ? "lb" : "kg") : ""}×${s.r}` : `${s.r}`)).join("  "))}</td></tr>`)
         .join("")}</tbody></table></div>`
+    : "";
+  const units = wt
+    ? `<div><h4>Weights on this one</h4><div class="seg">${["kg", "lb"].map((x) => `<button class="${x === u ? "on" : ""}" data-gunit="${x}">${x}</button>`).join("")}</div></div>`
     : "";
   const swaps = (e.swaps || []).filter((x) => EXERCISES[x]);
   openSheet(`<div class="guide">
@@ -897,12 +992,22 @@ function openGuide(id) {
     ${e.setup ? `<div><h4>Set up</h4><p>${esc(e.setup)}</p></div>` : ""}
     ${e.cues && e.cues.length ? `<div><h4>How</h4><ol>${e.cues.map((c) => `<li>${esc(c)}</li>`).join("")}</ol></div>` : ""}
     ${e.mistakes && e.mistakes.length ? `<div><h4>Avoid</h4><ul class="bad">${e.mistakes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
-    ${e.load === "assist" ? `<p class="muted small">The weight box is the assistance: less assistance is harder. Your body weight is set to ${S1.bodyweight} kg in Settings.</p>` : ""}
+    ${e.load === "assist" ? `<p class="muted small">The weight box is the assistance: less assistance is harder. Your body weight is set to ${esc(L.withU(S1.bodyweight, S1.unit))} (Progress, Body weight).</p>` : ""}
+    ${mine}
     ${table}
+    ${units}
     ${swaps.length ? `<div><h4>Same job, other kit</h4><div class="sheet-list">${swaps.map((x) => `<button class="option" data-guide="${x}"><b>${esc(EXERCISES[x].name)}</b><span>${esc(EXERCISES[x].muscles || "")}</span></button>`).join("")}</div></div>` : ""}
     <button class="btn block" data-close>Close</button>
   </div>`);
   $$("[data-guide]", $("#sheetBody")).forEach((b) => b.addEventListener("click", () => openGuide(b.dataset.guide)));
+  $$("[data-gunit]", $("#sheetBody")).forEach((b) =>
+    b.addEventListener("click", () => {
+      RUN.setUnit(id, b.dataset.gunit);
+      FX.SFX.tap();
+      openGuide(id);
+      render();
+    }),
+  );
 }
 
 function mobilitySheet() {
@@ -925,8 +1030,13 @@ function explainSheet(k) {
       <p class="muted small">The reasons and the studies behind each rule are in the coach's notes (RULES.md).</p>`,
     effort: `<h2>Reps in reserve</h2><p>"Stop 1-2 reps short" means you end the set when one or two more clean reps were left. Growth comes from sets that end close to failure; going all the way to failure on every set adds fatigue more than muscle.</p>
       <ul><li>4-5 left: warm-up feel. The first session.</li><li>3 left: the re-entry weeks.</li><li>2-3 left: the build weeks.</li><li>1-2 left: the full program. The last reps are slow but clean.</li></ul>`,
-    progress: `<h2>When the weight goes up</h2><p>Each exercise has a rep range, like 8–12. Stay at one weight until every set reaches the top of the range, then the app adds the smallest step (2 kg dumbbells, 2.5 kg cables, 5 kg machines) and you start again at the bottom.</p>
-      <p>Two sessions in a row below the range: the weight drops about 10% and you build back up. For assisted pull-ups it runs the other way: progress means less assistance.</p>`,
+    progress: `<h2>How the weight is chosen</h2><p>Each exercise has a rep range, like 8–12. Stay at one weight and add a rep each time. When every set reaches the top of the range, the weight goes up one step: the next dumbbell, plate or pin.</p>
+      <ul><li><b>Far past the top</b> (3 reps or more): a bigger step, worked out from what your sets showed, never more than 10% at once.</li>
+      <li><b>Light dumbbells and cables</b>, where one step is a big jump: first 2 reps past the top, so the new weight still lands near the range.</li>
+      <li><b>During a session</b>, a set far outside the range changes the next set's weight right away.</li>
+      <li><b>Below the range</b> twice running without improving, or <b>three sessions with no new rep</b>: about 10% lighter, then build back past it.</li>
+      <li><b>First time</b> on an exercise: a light guess from your body weight. The first set corrects it.</li></ul>
+      <p>The app learns the weights your gym really has from what you log, in kg or lb. Assisted pull-ups run the other way: progress means less assistance.</p>`,
     sets: `<h2>Why count hard sets</h2><p>Muscle growth follows the number of hard sets each muscle gets per week, up to a point. The plan gives each muscle 10 to 20 a week, split over at least two days. The bars fill as you log sets.</p>`,
     intervals: `<h2>The 4×4</h2><p>Ten minutes easy, then four bouts of four minutes hard with three minutes easy between, then five minutes cool-down: 40 minutes in all. Hard means you can only say a few words. It is one of the best-studied ways to raise aerobic fitness.</p><p class="muted small">It stays off until you mark it cleared in Settings.</p>`,
     mobility: null,
@@ -1021,7 +1131,7 @@ function checksSheet() {
   openSheet(`<div class="guide"><div class="eyebrow">Check week</div><h2>Three numbers</h2>
     <p>Fresh, at the start of a session, once per deload week. They show strength, grip and fitness over the months.</p>
     ${CHECKS.map((c) => `<label class="big-input"><input inputmode="decimal" data-check="${c.id}" placeholder="–"><span>${esc(c.label)} (${esc(c.unit)})${last && last.values && last.values[c.id] !== undefined ? ` · last ${esc(last.values[c.id])}` : ""}</span><span class="muted small">${esc(c.hint)}</span></label>`).join("")}
-    <label class="big-input"><input inputmode="decimal" data-check="bodyweight" placeholder="${esc(S1.bodyweight)}"><span>Body weight (kg), optional</span></label>
+    <label class="big-input"><input inputmode="decimal" data-check="bodyweight" placeholder="${esc(bwNum(S1.bodyweight, S1.unit))}"><span>Body weight (${S1.unit}), optional</span></label>
     <button class="start" id="cSave">Save</button></div>`);
   const body = $("#sheetBody");
   $("#cSave", body).addEventListener("click", () => {
@@ -1030,9 +1140,12 @@ function checksSheet() {
     $$("[data-check]", body).forEach((i) => {
       const v = i.value.trim().replace(",", ".");
       if (v === "") return;
-      const n = Number(v);
+      let n = Number(v);
       if (isNaN(n)) return;
-      if (i.dataset.check === "bodyweight") setSettings({ bodyweight: n });
+      if (i.dataset.check === "bodyweight") {
+        n = L.fromU(n, S1.unit);
+        setBodyweight(n);
+      }
       values[i.dataset.check] = n;
       any = true;
     });
@@ -1055,9 +1168,16 @@ function settingsSheet() {
   const subFor = (k, on, sub) => (SUB[k] ? SUB[k][on ? 1 : 0] : sub);
   const tog = (k, title, sub, on) => `<button class="option ${on ? "on" : ""}" data-tog="${k}" data-sub="${esc(sub)}"><b>${esc(title)}</b><span>${esc(subFor(k, on, sub))}</span><i class="toggle"></i></button>`;
   const swaps = Object.entries(s.swaps || {}).filter(([a, b]) => EXERCISES[a] && EXERCISES[b]);
+  // Dumbbells change together, so they show as one line.
+  const ownAll = Object.entries(s.units || {}).filter(([id, u]) => EXERCISES[id] && u !== s.unit);
+  const dbOwn = ownAll.find(([id]) => EXERCISES[id].load === "db");
+  const own = ownAll.filter(([id]) => EXERCISES[id].load !== "db").map(([id, u]) => [id, u, EXERCISES[id].short || EXERCISES[id].name]);
+  if (dbOwn) own.unshift([dbOwn[0], dbOwn[1], "Dumbbells"]);
   openSheet(`<div class="guide"><h2>Settings</h2>
+    <div><h4>Weights in</h4><div class="seg">${["kg", "lb"].map((x) => `<button class="${x === s.unit ? "on" : ""}" data-sunit="${x}">${x === "kg" ? "Kilograms" : "Pounds"}</button>`).join("")}</div>
+      ${own.length ? `<div class="sheet-list" style="margin-top:8px">${own.map(([id, u, name]) => `<button class="option" data-ununit="${id}"><b>${esc(name)} in ${u}</b><span>Its own unit. Tap to use the default.</span></button>`).join("")}</div>` : `<p class="muted small" style="margin:6px 0 0">One machine in the other unit? Tap the unit under its weight during the session.</p>`}</div>
     <div class="sheet-list">
-      <label class="big-input"><input inputmode="decimal" data-set="bodyweight" value="${esc(s.bodyweight)}"><span>Body weight, kg (for assisted pull-ups)</span></label>
+      <label class="big-input"><input inputmode="decimal" data-set="bodyweight" value="${esc(bwNum(s.bodyweight, s.unit))}"><span>Body weight, ${s.unit} (first guesses, assisted pull-ups)</span></label>
       <label class="big-input"><input inputmode="numeric" data-set="age" value="${esc(s.age)}"><span>Age (for heart-rate zones)</span></label>
       ${tog("intervalsCleared", "4×4 intervals cleared", "", s.intervalsCleared)}
       ${tog("sundayRest", "Sunday is a rest day", "", s.sundayRest)}
@@ -1087,7 +1207,27 @@ function settingsSheet() {
   $$("[data-set]", body).forEach((i) =>
     i.addEventListener("change", () => {
       const n = Number(i.value.replace(",", "."));
-      if (!isNaN(n) && n > 0) setSettings({ [i.dataset.set]: n });
+      if (isNaN(n) || n <= 0) return;
+      if (i.dataset.set === "bodyweight") {
+        const k = L.fromU(n, SD().unit);
+        if (k >= 30 && k <= 300) setBodyweight(k);
+      } else setSettings({ [i.dataset.set]: n });
+    }),
+  );
+  $$("[data-sunit]", body).forEach((b) =>
+    b.addEventListener("click", () => {
+      setSettings({ unit: b.dataset.sunit });
+      RUN.snapSession();
+      FX.SFX.tap();
+      settingsSheet();
+      render();
+    }),
+  );
+  $$("[data-ununit]", body).forEach((b) =>
+    b.addEventListener("click", () => {
+      RUN.setUnit(b.dataset.ununit, SD().unit);
+      b.remove();
+      render();
     }),
   );
   $$("[data-unswap]", body).forEach((b) =>

@@ -4,6 +4,9 @@
 import { SESSIONS, ROTATION, PHASES, TEMPLATE, WEEK_TARGETS, DATES, CARDIO, WARMUP } from "./program.js";
 import { EXERCISES, STEPS, GROUPS, ex as exInfo } from "./exercises.js";
 import { GAP_TIERS, CARDIO_GAP, DELOAD, PROGRESSION, ROTATION_MIN_SHARE } from "./rules.js";
+import * as L from "./load.js";
+
+export { exerciseHistory, e1rm, bestOf, adjustNext, unitOf, prRank } from "./load.js";
 
 // ---------- Dates (whole days; ISO weekday 1 = Monday) ----------
 
@@ -57,6 +60,8 @@ export function settingsWithDefaults(s = {}) {
     sundayRest: s.sundayRest !== false,
     minPhase: s.minPhase || 0,
     swaps: s.swaps || {},
+    unit: s.unit === "lb" ? "lb" : "kg",
+    units: s.units || {},
   };
 }
 
@@ -486,79 +491,9 @@ export function pretty(iso) {
 
 // ---------- Prescription ----------
 
-export function exerciseHistory(history, exId, beforeISO) {
-  return history
-    .filter((r) => isDone(r) && r.kind === "lift" && r.date < beforeISO)
-    .sort(byTime)
-    .reverse()
-    .map((r) => ({ date: r.date, id: r.id, deload: !!r.deload, sets: workingSets(r).filter((s) => s.ex === exId) }))
-    .filter((x) => x.sets.length);
-}
-
-const roundTo = (x, step) => (step ? Math.round(x / step) * step : x);
-const floorTo = (x, step) => (step ? Math.floor(x / step + 1e-9) * step : x);
-const ceilTo = (x, step) => (step ? Math.ceil(x / step - 1e-9) * step : x);
-const clean = (x) => (x === null || x === undefined ? x : Math.round(x * 100) / 100);
-
-function mainWeight(sets) {
-  const counts = new Map();
-  for (const s of sets) counts.set(s.w ?? 0, (counts.get(s.w ?? 0) || 0) + 1);
-  let best = sets[0].w ?? 0;
-  let n = 0;
-  for (const [w, c] of counts) if (c > n || (c === n && w > best)) (best = w), (n = c);
-  return best;
-}
-
+// What to lift: the rules live in load.js (units, the weights his gym has, double progression).
 export function suggestLoad(exId, history, range, ctx) {
-  const E = exInfo(exId);
-  const S = settingsWithDefaults(ctx.settings);
-  const step = S.steps[E.load] ?? 0;
-  const [lo, hi] = range;
-  const past = exerciseHistory(history, exId, ctx.todayISO);
-  const weighted = !["none"].includes(E.load);
-  if (!past.length) return { w: null, reps: lo, basis: "new" };
-  // A deload session repeats the weights with reps left in reserve on purpose: progression reads past it.
-  const normal = past.filter((p) => !p.deload);
-  const last = normal[0] || past[0];
-  const W = mainWeight(last.sets);
-  const lastReps = last.sets.map((s) => s.r);
-
-  // Ramp after a break: a share of the last weights from before the break.
-  // An exercise first done during the ramp has no reference and progresses normally.
-  const ref = ctx.ramp && ctx.ramp.active ? past.find((p) => p.date <= ctx.ramp.lastBefore) : null;
-  if (ctx.ramp && ctx.ramp.active && ref) {
-    const tier = ctx.ramp.tier;
-    const refW = mainWeight(ref.sets);
-    const factor = tier.load[Math.min(ctx.ramp.step, tier.load.length - 1)];
-    if (factor < 1 && weighted && step) {
-      let w;
-      if (E.load === "assist") {
-        const eff = S.bodyweight - refW;
-        w = Math.max(0, ceilTo(S.bodyweight - eff * factor, step));
-      } else w = Math.max(step || 0, floorTo(refW * factor, step));
-      return { w: clean(w), reps: lo, basis: "ramp", factor };
-    }
-    if (tier.id === "short") return { w: clean(W), reps: Math.min(hi, Math.max(lo, lastReps[0] || lo)), basis: "hold" };
-  }
-  if (ctx.deload) return { w: clean(W), reps: lo, basis: "deload" };
-  if (!weighted || step === 0) {
-    const allTop = lastReps.every((r) => r >= hi);
-    return { w: clean(W), reps: allTop ? hi : Math.min(hi, (lastReps[0] || lo) + 1), perSet: lastReps.map((r) => Math.min(hi, r + 1)), basis: allTop ? "top" : "repeat" };
-  }
-  const sameW = last.sets.every((s) => (s.w ?? 0) === W);
-  const allTop = last.sets.every((s) => s.r >= hi);
-  if (sameW && allTop && E.load === "assist" && W <= 0) return { w: 0, reps: hi, basis: "top" };
-  if (sameW && allTop) {
-    const jump = last.sets.every((s) => s.r >= hi + 4) ? 2 : 1;
-    const w = E.load === "assist" ? Math.max(0, W - step * jump) : W + step * jump;
-    return { w: clean(w), reps: lo, basis: "up", from: W };
-  }
-  const below = (p) => p.sets.every((s) => s.r < lo) && mainWeight(p.sets) === W;
-  if (normal.length >= PROGRESSION.dropAfterMisses && normal.slice(0, PROGRESSION.dropAfterMisses).every(below)) {
-    const w = E.load === "assist" ? W + step : Math.max(step, floorTo(W * PROGRESSION.dropFactor, step));
-    return { w: clean(w), reps: lo, basis: "down", from: W };
-  }
-  return { w: clean(W), reps: Math.min(hi, Math.max(lo, (lastReps[0] || lo) + 1)), perSet: lastReps.map((r) => Math.min(hi, Math.max(lo, r + 1))), basis: "repeat" };
+  return L.recommend(exId, history, range, { ...ctx, settings: settingsWithDefaults(ctx.settings) });
 }
 
 function setsFor(item, sessionId, phase, ramp, deload) {
@@ -602,16 +537,23 @@ export function prescribe(sessionId, history, ctx) {
       const id = S.swaps[item.ex] && EXERCISES[S.swaps[item.ex]] ? S.swaps[item.ex] : item.ex;
       const E = exInfo(id);
       const sets = setsFor(item, sessionId, phase, ramp, ctx.deload);
-      const sug = suggestLoad(id, history, item.reps, { ...ctx, ramp, settings: S });
+      const sug = suggestLoad(id, history, item.reps, { ...ctx, ramp, rir, settings: S });
       const targets = Array.from({ length: sets }, (_, k) => ({
         w: sug.w,
         r: sug.perSet && sug.perSet[k] !== undefined ? sug.perSet[k] : sug.reps,
       }));
       let warm = [];
-      const step = S.steps[E.load] || 0;
-      if (E.kind === "compound" && ["db", "machine", "cable", "barbell"].includes(E.load) && sug.w && step && sug.w >= step * 3) {
-        const ramps = firstCompound ? [[0.5, 8], [0.75, 4]] : [[0.6, 5]];
-        warm = ramps.map(([f, r]) => ({ w: clean(Math.max(step, floorTo(sug.w * f, step))), r }));
+      // Lighter sets before the first sets of a compound lift, on his own grid. None for a first guess:
+      // the guess is light already.
+      if (E.kind === "compound" && ["db", "machine", "cable", "barbell"].includes(E.load) && sug.w && sug.basis !== "new") {
+        const u = L.unitOf(id, S);
+        const grid = L.gridFor(id, history, S, u);
+        const v = L.toU(sug.w, u);
+        if (grid.step && v >= grid.step * 3) {
+          const low = E.load === "barbell" ? (u === "lb" ? 45 : 20) : grid.base || grid.step;
+          const ramps = firstCompound ? [[0.5, 8], [0.75, 4]] : [[0.6, 5]];
+          warm = ramps.map(([f, r]) => ({ w: L.fromU(Math.max(low, L.snap(v * f, grid, "down")), u), r })).filter((x) => x.w < sug.w);
+        }
       }
       if (E.kind === "compound") firstCompound = false;
       return { ex: id, base: item.ex, swapped: id !== item.ex, name: E.name, short: E.short, kind: E.kind, load: E.load, unit: E.unit, perSide: E.perSide, sets, reps: item.reps, suggestion: sug, targets, warm };
@@ -653,45 +595,8 @@ export function hrZones(settings = {}) {
 
 // ---------- Personal records ----------
 
-export const e1rm = (w, r) => (r <= 1 ? w : w * (1 + r / 30)); // Epley
-
-function effective(E, w, S) {
-  if (E.load === "assist") return S.bodyweight - (w || 0);
-  if (E.load === "bodyweight") return S.bodyweight + (w || 0);
-  return w || 0;
-}
-
-// Compare one set against everything before it. Returns null or { type, text }.
 export function checkPR(exId, set, history, sessionSets, ctx) {
-  const E = exInfo(exId);
-  if (E.load === "none" || set.warm) return null;
-  const S = settingsWithDefaults(ctx.settings);
-  const prior = exerciseHistory(history, exId, ctx.todayISO);
-  if (!prior.length) return null; // the first time is the baseline
-  const before = prior.flatMap((p) => p.sets).concat(sessionSets.filter((s) => s.ex === exId && s.done && !s.warm && s !== set));
-  if (!before.length) return null;
-  const lo = (ctx.range && ctx.range[0]) || 1;
-  const unit = E.unit || "reps";
-  if (unit !== "reps" || E.load === "bodyweight") {
-    const w = set.w || 0;
-    const best = Math.max(...before.filter((s) => (s.w || 0) >= w).map((s) => s.r), 0);
-    if (set.r > best) return { type: "reps", text: `${set.r} ${unit === "sec" ? "s" : unit === "m" ? "m" : "reps"}${w ? ` at ${w} kg` : ""}`, value: set.r, prev: best };
-    return null;
-  }
-  const effW = effective(E, set.w, S);
-  const qualifying = before.filter((s) => s.r >= lo);
-  const bestW = Math.max(...qualifying.map((s) => effective(E, s.w, S)), -Infinity);
-  if (set.r >= lo && effW > bestW && qualifying.length) {
-    return { type: "weight", text: E.load === "assist" ? `${set.w} kg assist x ${set.r}` : `${set.w} kg x ${set.r}`, value: effW, prev: bestW };
-  }
-  if (set.r <= PROGRESSION.e1rmMaxReps) {
-    const e = e1rm(effW, set.r);
-    const bestE = Math.max(...before.filter((s) => s.r <= PROGRESSION.e1rmMaxReps).map((s) => e1rm(effective(E, s.w, S), s.r)), 0);
-    if (bestE > 0 && e > bestE * 1.005) return { type: "e1rm", text: `est. max ${clean(Math.round(e * 2) / 2)} kg`, value: e, prev: bestE };
-  }
-  const repsBest = Math.max(...before.filter((s) => effective(E, s.w, S) >= effW).map((s) => s.r), 0);
-  if (repsBest > 0 && set.r > repsBest) return { type: "reps", text: `${set.r} reps at ${set.w} kg`, value: set.r, prev: repsBest };
-  return null;
+  return L.checkPR(exId, set, history, sessionSets, { ...ctx, settings: settingsWithDefaults(ctx.settings) });
 }
 
 // ---------- Weekly muscle meter ----------

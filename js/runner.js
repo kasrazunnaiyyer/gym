@@ -6,20 +6,26 @@ import * as E from "./engine.js";
 import * as R from "./rewards.js";
 import * as FX from "./fx.js";
 import * as S from "./store.js";
+import * as L from "./load.js";
 import { EXERCISES, ex as exInfo } from "./exercises.js";
 import { SESSIONS, CARDIO, MOBILITY, TRAVEL, WARMUP, CHECKS } from "./program.js";
-import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, SVG, plural } from "./ui.js";
+import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, SVG, plural, shortDate } from "./ui.js";
 
 let C = null; // context from app.js: { db, today(), settings(), render(), guide(id), finishScreen(data) }
 export function init(ctx) {
   C = ctx;
 }
 
-const WEIGHT_LOADS = new Set(["db", "machine", "cable", "barbell", "assist"]);
-const ADDED_WEIGHT = new Set(["back_extension"]);
-const hasWeight = (id) => WEIGHT_LOADS.has(exInfo(id).load) || ADDED_WEIGHT.has(id);
+const WEIGHT_LOADS = L.WEIGHT_LOADS;
+const hasWeight = L.hasWeight;
+const SD = () => E.settingsWithDefaults(C.settings());
+const uOf = (id) => L.unitOf(id, SD());
 const unitLabel = (id) => ({ sec: "SEC", m: "M" })[exInfo(id).unit] || "REPS";
-const weightLabel = (id) => (exInfo(id).load === "assist" ? "ASSIST" : exInfo(id).load === "db" ? "KG EACH" : ADDED_WEIGHT.has(id) ? "+KG" : "KG");
+function weightLabel(id) {
+  const u = uOf(id).toUpperCase();
+  const load = exInfo(id).load;
+  return load === "assist" ? `${u} ASSIST` : load === "db" ? `${u} EACH` : L.ADDED_WEIGHT.has(id) ? `+${u}` : u;
+}
 
 export const active = () => C.db.records.find((r) => r.status === "active");
 
@@ -234,44 +240,71 @@ function toolBtns(it, bi, ii) {
   return `<div class="ex-how row" style="gap:6px">${swap}<button class="icon-btn" data-act="guide" data-ex="${it.ex}" aria-label="How to do it">${SVG.info}</button></div>`;
 }
 
-function suggestionChip(it) {
-  const s = it.suggestion || {};
-  const u = exInfo(it.ex).load === "assist" ? " assist" : "";
-  switch (s.basis) {
-    case "up":
-      return exInfo(it.ex).load === "assist" ? `<span class="hl">Less assist: ${kg(s.w)} kg</span>` : `<span class="hl">Up to ${kg(s.w)} kg</span>`;
-    case "down":
-      return `<span>Reset to ${kg(s.w)} kg${u}</span>`;
-    case "ramp":
-      return `<span class="hl">${Math.round((s.factor || 1) * 100)}% after the break</span>`;
-    case "hold":
-      return `<span>Same weight as last time</span>`;
-    case "deload":
-      return `<span>Deload: same weight</span>`;
-    case "new":
-      return `<span class="hl">New: find your weight</span>`;
-    case "top":
-      return `<span class="hl">Top of the range</span>`;
-    case "circuit":
-      return "";
-    default:
-      return `<span>Beat last time</span>`;
+// ---------- Last time, best, today ----------
+// The three numbers he asked to see before every exercise (2026-12-09): what he did last time on
+// this set, his best set ever, and what the app suggests today, with the reason in one line.
+
+const trimNum = (x) => String(Math.round(x * 100) / 100);
+export function fmtSet(exId, w, r, u) {
+  const E1 = exInfo(exId);
+  const unit = E1.unit || "reps";
+  const rTxt = unit === "sec" ? `${r} s` : unit === "m" ? `${r} m` : null;
+  const weighted = hasWeight(exId) && w !== null && w !== undefined && w !== "" && !(E1.load === "bodyweight" && !(Number(w) > 0));
+  if (!weighted) return rTxt || `${r} reps`;
+  const wTxt = E1.load === "assist" ? `${L.num(w, u)} ${u} assist` : E1.load === "bodyweight" ? `+${L.num(w, u)} ${u}` : `${L.num(w, u)} ${u}`;
+  return `${wTxt} × ${rTxt || r}`;
+}
+const nrow = (k, v, sub, today) => `<div class="nrow${today ? " today" : ""}"><span>${esc(k)}</span><b>${esc(v)}</b><i>${esc(sub || "")}</i></div>`;
+
+function numbersBlock(rec, it, s, { why = true } = {}) {
+  const exId = s.ex;
+  const S1 = SD();
+  const u = L.unitOf(exId, S1);
+  const t = C.today();
+  const E1 = exInfo(exId);
+  const last = E.exerciseHistory(C.db.records, exId, rec.date)[0];
+  // Past sets read in the unit they were lifted in: "18 kg", not "39.75 lb".
+  const uSet = (x) => (x && x.u === "lb" ? "lb" : "kg");
+  const rows = [];
+  if (last) {
+    const ls = last.sets[Math.min(s.k, last.sets.length - 1)];
+    rows.push(nrow("Last time", fmtSet(exId, ls.w, ls.r, uSet(ls)), shortDate(last.date, t)));
+    const best = L.bestOf(exId, C.db.records, S1, { extra: rec.sets.filter((x) => x.done && x.ex === exId) });
+    if (best) rows.push(nrow("Best", fmtSet(exId, best.w, best.r, best.u), best.date ? shortDate(best.date, t) : "today"));
   }
+  const tg = (it.targets && it.targets[s.k]) || { w: s.w, r: s.r };
+  const sug = it.suggestion || {};
+  let delta = "";
+  const lastMain = last ? L.mainWeight(last.sets) : null;
+  const lastU = last ? uSet(last.sets.find((x) => x.w === lastMain)) : u;
+  if (last && WEIGHT_LOADS.has(E1.load) && tg.w !== null && tg.w !== undefined && lastU !== u) delta = `was ${L.withU(lastMain, lastU)}`;
+  else if (last && WEIGHT_LOADS.has(E1.load) && tg.w !== null && tg.w !== undefined) {
+    const d = Number(L.num(tg.w, u)) - Number(L.num(lastMain, u));
+    if (Math.abs(d) < 0.01) delta = "same weight";
+    else if (E1.load === "assist") delta = `${trimNum(Math.abs(d))} ${u} ${d < 0 ? "less" : "more"} help`;
+    else delta = `${d > 0 ? "+" : "−"}${trimNum(Math.abs(d))} ${u}`;
+  }
+  const adj = (rec.ui.adj || {})[`${s.b}-${s.i}`];
+  if (!last && WEIGHT_LOADS.has(E1.load)) delta = adj && s.k > 0 ? "adjusted" : s.k === 0 && sug.guess ? "a guess" : "";
+  rows.push(nrow("Today", fmtSet(exId, tg.w, tg.r, u), delta, true));
+  let line = "";
+  if (why && adj && s.k > 0) line = `<p class="why adj">${esc(adj.why)}</p>`;
+  else if (why && s.k === 0 && sug.why) {
+    line =
+      sug.basis === "new" && sug.guess
+        ? `<p class="why">First time: a light guess from your body weight, <button class="linkish" data-act="bodyweight">${esc(S1.unit === "lb" ? `${Math.round((S1.bodyweight / L.LB) * 2) / 2} lb` : `${Math.round(S1.bodyweight * 10) / 10} kg`)}</button>. Change it if it feels off; the next set adjusts.</p>`
+        : `<p class="why">${esc(sug.why)}</p>`;
+  }
+  return `<div class="nums">${rows.join("")}</div>${line}`;
 }
 
-function lastTime(id) {
-  const h = E.exerciseHistory(C.db.records, id, C.today());
-  if (!h.length) return "";
-  const last = h[0];
-  const sets = last.sets.map((s) => (hasWeight(id) ? `${kg(s.w)}×${s.r}` : `${s.r}`)).join("  ");
-  return `<div class="muted small center">Last time, ${esc(E.pretty(last.date).replace(/^\w+ /, ""))}: <b style="color:var(--ink);font-weight:500">${esc(sets)}</b></div>`;
-}
-
-function dial(idx, f, v, label, step) {
-  const d = kg(step);
+function dial(idx, f, v, label, step, exId) {
+  const d = trimNum(step);
+  const shown = f === "w" ? L.num(v, uOf(exId)) : (v ?? "");
+  const lab = f === "w" ? `<button class="unit-btn" data-act="unit" data-ex="${exId}" aria-label="Kilograms or pounds">${label}</button>` : `<span>${label}</span>`;
   return `<div class="dial">
     <button class="dial-btn" data-act="step" data-idx="${idx}" data-f="${f}" data-d="${-step}" aria-label="Minus ${d}">−<small>${d}</small></button>
-    <label class="dial-val"><input inputmode="${f === "w" ? "decimal" : "numeric"}" enterkeyhint="done" autocomplete="off" data-in="${f}" data-idx="${idx}" value="${esc(f === "w" ? kg(v) : (v ?? ""))}" placeholder="–" aria-label="${f === "w" ? "Weight" : "Reps"}"><span>${label}</span></label>
+    <div class="dial-val"><input inputmode="${f === "w" ? "decimal" : "numeric"}" enterkeyhint="done" autocomplete="off" data-in="${f}" data-idx="${idx}" value="${esc(shown)}" placeholder="–" aria-label="${f === "w" ? "Weight" : "Reps"}">${lab}</div>
     <button class="dial-btn" data-act="step" data-idx="${idx}" data-f="${f}" data-d="${step}" aria-label="Plus ${d}">+<small>${d}</small></button>
   </div>`;
 }
@@ -282,7 +315,7 @@ function setTrail(rec, bi, ii, cur) {
   return `<div class="trail">${list
     .map(([s, i]) =>
       s.done
-        ? `<button class="tchip done${rec.prs.some((p) => p.slot === i) ? " pr" : ""}" data-act="redo" data-idx="${i}" aria-label="Change set ${s.k + 1}">${hasWeight(s.ex) && rec.plan.blocks[bi].type !== "circuit" ? `${kg(s.w)}×` : ""}${s.r}</button>`
+        ? `<button class="tchip done${rec.prs.some((p) => p.slot === i) ? " pr" : ""}" data-act="redo" data-idx="${i}" aria-label="Change set ${s.k + 1}">${hasWeight(s.ex) && rec.plan.blocks[bi].type !== "circuit" && s.w !== null && s.w !== undefined ? `${L.num(s.w, uOf(s.ex))}×` : ""}${s.r}</button>`
         : `<span class="tchip${i === cur ? " now" : ""}">${s.k + 1}</span>`,
     )
     .join("")}</div>`;
@@ -309,23 +342,21 @@ function setStep(rec, st) {
     const nx = b.items[s.i + 1];
     then = `<div class="then">${nx ? `Then ${esc(nx.short || nx.name)}, no rest.` : `Last move of the round: ${b.rest} s rest after it.`}</div>`;
   }
-  const S1 = E.settingsWithDefaults(C.settings());
-  const wstep = (C.settings().steps || {})[E1.load] ?? S1.steps[E1.load] ?? 1;
+  const wstep = wt ? L.gridFor(s.ex, C.db.records, SD(), uOf(s.ex)).step || L.defaultStep(s.ex, uOf(s.ex), SD()) || 1 : 1;
   const rstep = E1.unit === "sec" || E1.unit === "m" ? 5 : 1;
   return `<article class="card ex-card setcard" data-row="${st.idx}">
     <div class="ex-media">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">${tag}</span>${toolBtns(it, st.b, s.i)}</div>
     <div class="ex-body">
       <div class="eyebrow">${label}</div>
       <h1 class="ex-name">${esc(it.name)}</h1>
-      <div class="ex-meta"><span>${esc(target)}</span>${circuit ? "" : `<span>Stop ${esc(p.rirText)} reps short</span>`}${s.k === 0 && !circuit ? suggestionChip(it) : ""}</div>
+      <div class="ex-meta"><span>${esc(target)}</span>${circuit ? "" : `<span>Stop ${esc(p.rirText)} reps short</span>`}</div>
       ${then}
-      ${s.k === 0 && !circuit && (it.suggestion || {}).basis === "new" && wt ? `<div class="findw">First time: start light, a weight you could lift about ${Math.max(...it.reps) + 3} times. Tap the number to type it. Next time the app sets it for you.</div>` : ""}
+      ${circuit ? "" : numbersBlock(rec, it, s)}
       ${it.note ? `<div class="muted small">${esc(it.note)}</div>` : ""}
-      ${wt ? dial(st.idx, "w", s.w, weightLabel(s.ex), wstep || 1) : ""}
+      ${wt ? dial(st.idx, "w", s.w, weightLabel(s.ex), wstep || 1, s.ex) : ""}
       ${dial(st.idx, "r", s.r, unitLabel(s.ex), rstep)}
       <button class="start" data-act="done" data-idx="${st.idx}">Done</button>
       ${setTrail(rec, st.b, s.i, st.idx)}
-      ${circuit ? "" : lastTime(s.ex)}
     </div>
   </article>`;
 }
@@ -340,7 +371,7 @@ function warmSetStep(rec, st) {
     <div class="ex-body">
       <div class="eyebrow">Lighter first</div>
       <h1 class="ex-name">${esc(it.name)}</h1>
-      <div class="bignum">${kg(w.w)}<small> kg${it.load === "db" ? " each" : ""}</small> <span class="muted">×</span> ${w.r}</div>
+      <div class="bignum">${L.num(w.w, uOf(it.ex))}<small> ${uOf(it.ex)}${it.load === "db" ? " each" : ""}</small> <span class="muted">×</span> ${w.r}</div>
       <p class="muted small center" style="margin:0">Easy and smooth, to groove the movement before the real sets. Nothing to log.</p>
       <button class="start" data-act="wset-done" data-k="${warmKey(st.b, st.i, st.k)}">Done</button>
       <button class="btn quiet block" data-act="wset-skip" data-block="${st.b}" data-item="${st.i}">Skip the warm-up sets</button>
@@ -410,17 +441,20 @@ function nextCard(rec) {
   const li = lastDoneSet(rec);
   const same = li >= 0 && rec.sets[li].b === st.b && rec.sets[li].i === s.i;
   const total = rec.sets.filter((x) => x.b === st.b && x.i === s.i).length;
+  const u = uOf(s.ex);
   const what =
     st.t === "wset"
-      ? `Warm-up set: ${kg(it.warm[st.k].w)} kg × ${it.warm[st.k].r}`
+      ? `Warm-up set: ${L.num(it.warm[st.k].w, u)} ${u} × ${it.warm[st.k].r}`
       : b.type === "circuit"
         ? `Round ${s.k + 1} of ${b.rounds} · ${esc(it.repsText)}`
-        : `Set ${s.k + 1} of ${total}${hasWeight(s.ex) && s.w !== null && s.w !== undefined && s.w !== "" ? ` · ${kg(s.w)} kg × ${s.r ?? ""}` : s.r ? ` · ${s.r}` : ""}`;
-  if (same) return `<div class="card nextcard">${thumb(it.ex, it.base)}<div><div class="eyebrow">Next</div><b>${what}</b></div></div>`;
+        : `Set ${s.k + 1} of ${total} · ${esc(fmtSet(s.ex, s.w, s.r ?? "", u))}`;
+  const adj = (rec.ui.adj || {})[`${s.b}-${s.i}`];
+  if (same) return `<div class="card nextcard">${thumb(it.ex, it.base)}<div><div class="eyebrow">Next</div><b>${what}</b>${adj && st.t === "set" ? `<p class="why adj" style="margin:4px 0 0">${esc(adj.why)}</p>` : ""}</div></div>`;
   const src = imgSrc(it.ex, it.base);
+  const nums = b.type === "circuit" ? `<div class="ex-meta"><span>${what}</span></div>` : `${numbersBlock(rec, it, s)}${st.t === "wset" ? `<div class="muted small">First a lighter set: ${L.num(it.warm[st.k].w, u)} ${u} × ${it.warm[st.k].r}.</div>` : ""}`;
   return `<article class="card ex-card">
     <div class="ex-media short">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">NEXT</span>${toolBtns(it, st.b, s.i)}</div>
-    <div class="ex-body" style="padding-top:0"><h2 class="ex-name" style="font-size:1.6rem">${esc(it.name)}</h2><div class="ex-meta"><span>${what}</span></div>
+    <div class="ex-body" style="padding-top:0"><h2 class="ex-name" style="font-size:1.6rem">${esc(it.name)}</h2>${nums}
     <div class="muted small">Walk over and set it up while you rest.</div></div>
   </article>`;
 }
@@ -442,7 +476,7 @@ function overviewSheet(rec) {
     const name = esc(b.items.map((x) => x.short || x.name).join(" + "));
     const pic = thumb(b.items[0].ex, b.items[0].base);
     if (d === all.length) {
-      const chips = all.map(([s, i]) => `<button class="tchip done" data-redo="${i}" aria-label="Change this set">${hasWeight(s.ex) && b.type !== "circuit" ? `${kg(s.w)}×` : ""}${s.r}</button>`).join("");
+      const chips = all.map(([s, i]) => `<button class="tchip done" data-redo="${i}" aria-label="Change this set">${hasWeight(s.ex) && b.type !== "circuit" && s.w !== null && s.w !== undefined ? `${L.num(s.w, uOf(s.ex))}×` : ""}${s.r}</button>`).join("");
       rows.push(`<div class="option ovrow done">${pic}<div><b>${name}</b><span>Done · tap a set to change it</span><div class="trail" style="justify-content:flex-start;margin-top:6px">${chips}</div></div></div>`);
       return;
     }
@@ -524,8 +558,13 @@ export function onInput(e) {
   if (!s) return;
   const raw = el.value.replace(",", ".").replace(/[^\d.]/g, "");
   const v = raw === "" ? null : Number(raw);
-  if (el.dataset.in === "w") (s.w = v), (s.editedW = true);
-  else s.r = v === null ? null : Math.round(v);
+  if (el.dataset.in === "w") {
+    const u = uOf(s.ex);
+    s.w = v === null ? null : L.fromU(v, u);
+    if (u === "lb") s.u = "lb";
+    else delete s.u;
+    s.editedW = true;
+  } else s.r = v === null ? null : Math.round(v);
   saveSoon(rec);
 }
 
@@ -544,8 +583,12 @@ export async function onAct(act, el) {
     case "step": {
       const s = rec.sets[idx];
       const d = Number(el.dataset.d);
+      const u = uOf(s.ex);
       if (el.dataset.f === "w") {
-        s.w = Math.max(0, Math.round(((Number(s.w) || 0) + d) * 100) / 100);
+        const cur = Math.round((L.toU(Number(s.w) || 0, u) || 0) * 4) / 4;
+        s.w = L.fromU(Math.max(0, Math.round((cur + d) * 100) / 100), u);
+        if (u === "lb") s.u = "lb";
+        else delete s.u;
         s.editedW = true;
       } else s.r = Math.max(0, (Number(s.r) || 0) + d);
       FX.SFX.tap();
@@ -554,7 +597,7 @@ export async function onAct(act, el) {
       if (row) {
         const wi = row.querySelector('[data-in="w"]');
         const ri = row.querySelector('[data-in="r"]');
-        if (wi) wi.value = kg(s.w);
+        if (wi) wi.value = L.num(s.w, u);
         if (ri) ri.value = s.r ?? "";
       }
       return true;
@@ -674,6 +717,14 @@ export async function onAct(act, el) {
       return true;
     case "swap":
       return swapSheet(rec, +el.dataset.block, +el.dataset.item);
+    case "unit":
+      return unitSheet(rec, el.dataset.ex);
+    case "bodyweight":
+      C.bodyweightSheet(() => {
+        refreshGuesses(rec);
+        C.render();
+      });
+      return true;
     case "session-menu":
       return sessionMenu(rec);
     case "finish":
@@ -693,9 +744,11 @@ function toggleSet(rec, idx, el) {
   if (row) {
     const wi = row.querySelector('[data-in="w"]');
     const ri = row.querySelector('[data-in="r"]');
-    if (wi) s.w = wi.value === "" ? null : Number(wi.value.replace(",", "."));
+    if (wi) s.w = wi.value === "" ? null : L.fromU(Number(wi.value.replace(",", ".")), uOf(s.ex));
     if (ri) s.r = ri.value === "" ? null : Math.round(Number(ri.value));
   }
+  if (hasWeight(s.ex) && uOf(s.ex) === "lb") s.u = "lb";
+  else delete s.u;
   const E1 = exInfo(s.ex);
   const circuit = rec.plan.blocks[s.b].type === "circuit";
   if (!s.r || s.r <= 0) {
@@ -710,17 +763,44 @@ function toggleSet(rec, idx, el) {
   lastToggle = Date.now();
   s.done = true;
   s.t = S.nowISO();
-  // The weight carries to the next sets of the same exercise unless he changed them himself.
-  if (!circuit) for (const o of rec.sets) if (o !== s && !o.done && o.ex === s.ex && !o.editedW && hasWeight(s.ex)) o.w = s.w;
-
   const b = rec.plan.blocks[s.b];
   const it = b.items[s.i];
+  // The weight carries to the next sets of the same exercise unless he changed them himself.
+  if (!circuit && hasWeight(s.ex))
+    for (const o of rec.sets)
+      if (o !== s && !o.done && o.ex === s.ex && !o.editedW) {
+        o.w = s.w;
+        if (s.u) o.u = s.u;
+        else delete o.u;
+      }
+  // A set far outside the range moves the rest of this exercise's sets now, not next session.
+  const toDo = rec.sets.filter((o) => !o.done && o.b === s.b && o.i === s.i);
+  const adj = circuit || !toDo.length ? null : E.adjustNext(s.ex, s, { range: it.reps, rir: rec.plan.rir, settings: SD(), history: C.db.records, deload: rec.deload, ramp: !!rec.ramp });
+  if (adj) {
+    for (const o of toDo) {
+      o.w = adj.w;
+      o.r = adj.reps;
+      o.editedW = false;
+      if (uOf(s.ex) === "lb") o.u = "lb";
+      else delete o.u;
+    }
+    rec.ui.adj = { ...(rec.ui.adj || {}), [`${s.b}-${s.i}`]: { why: adj.why, dir: adj.dir } };
+  }
+  // Today's numbers for the sets still to do follow what he is really lifting.
+  if (!circuit && it.targets) for (const o of toDo) if (it.targets[o.k]) it.targets[o.k] = { w: o.w, r: o.r };
+
   const before = C.db.records.filter((r) => r.id !== rec.id);
   const sessionSets = rec.sets.filter((x) => x.done && x !== s);
   const prHit = circuit ? null : E.checkPR(s.ex, s, before, sessionSets, { todayISO: rec.date, settings: C.settings(), range: it.reps });
+  // One celebration per exercise per session, at the highest kind of record: no chasing.
+  let celebrate = false;
   if (prHit) {
-    rec.prs = rec.prs.filter((p) => p.ex !== s.ex);
-    rec.prs.push({ ex: s.ex, slot: idx, type: prHit.type, text: prHit.text });
+    const had = rec.prs.find((p) => p.ex === s.ex);
+    if (!had || E.prRank(prHit.type) >= E.prRank(had.type)) {
+      celebrate = !had || E.prRank(prHit.type) > E.prRank(had.type);
+      rec.prs = rec.prs.filter((p) => p.ex !== s.ex);
+      rec.prs.push({ ex: s.ex, slot: idx, type: prHit.type, text: prHit.text });
+    }
   }
   const complete = blockComplete(rec, s.b);
   const doneCount = rec.sets.filter((x) => x.done).length;
@@ -738,7 +818,7 @@ function toggleSet(rec, idx, el) {
   S.upsert(C.db, rec);
 
   let word = "";
-  if (prHit) FX.pr(el, prHit.text);
+  if (celebrate) FX.pr(el, prHit.text);
   else word = FX.setDone(el, { last: complete, n: doneCount });
   C.render();
   window.scrollTo({ top: 0 });
@@ -801,12 +881,90 @@ function applySwap(rec, bi, ii, id) {
   const b = rec.plan.blocks[bi];
   const it = b.items[ii];
   const E1 = exInfo(id);
-  const sug = E.suggestLoad(id, C.db.records, it.reps, { todayISO: rec.date, settings: C.settings(), ramp: rec.plan.rampCtx || null, deload: rec.deload });
+  const sug = E.suggestLoad(id, C.db.records, it.reps, { todayISO: rec.date, settings: C.settings(), ramp: rec.plan.rampCtx || null, deload: rec.deload, rir: rec.plan.rir });
   Object.assign(it, { ex: id, name: E1.name, short: E1.short, unit: E1.unit, load: E1.load, perSide: E1.perSide, swapped: id !== it.base, suggestion: sug, warm: [] });
   it.targets = Array.from({ length: it.sets }, (_, k) => ({ w: sug.w, r: sug.perSet && sug.perSet[k] !== undefined ? sug.perSet[k] : sug.reps }));
   rec.sets.forEach((s) => {
     if (s.b === bi && s.i === ii && !s.done) Object.assign(s, { ex: id, w: sug.w, r: it.targets[s.k] ? it.targets[s.k].r : sug.reps, editedW: false });
   });
+  S.upsert(C.db, rec);
+}
+
+// kg or lb for one exercise: what is written on that rack or stack.
+function unitSheet(rec, exId) {
+  const cur = uOf(exId);
+  const db = exInfo(exId).load === "db";
+  const kit = { machine: "machine", cable: "stack", barbell: "bar", assist: "machine" }[exInfo(exId).load] || "kit";
+  const what = db ? "every dumbbell exercise" : esc(exName(exId));
+  const opt = (u, title) => `<button class="option ${cur === u ? "on" : ""}" data-unit="${u}"><b>${title}</b><span>${u === cur ? "In use" : `Switch ${what} to ${u}`}</span></button>`;
+  openSheet(`<div class="guide"><div class="eyebrow">${esc(exName(exId))}</div><h2>Kilograms or pounds?</h2>
+    <p class="muted small" style="margin:0">${db ? "Pick what is written on the dumbbells. All dumbbell exercises change together" : `Pick what is written on this ${kit}. Only this exercise changes`}; the default for everything is in Settings.</p>
+    <div class="sheet-list">${opt("kg", "Kilograms (kg)")}${opt("lb", "Pounds (lb)")}</div>
+    <button class="btn block" data-close>Close</button></div>`);
+  $$("[data-unit]", $("#sheetBody")).forEach((b) =>
+    b.addEventListener("click", () => {
+      setUnit(exId, b.dataset.unit, rec);
+      closeSheet();
+      FX.SFX.tap();
+      C.render();
+    }),
+  );
+  return true;
+}
+
+// Switches one exercise between kg and lb. The sets still to do move to the nearest weight that
+// exists in the new unit, so the numbers stay ones he can load.
+export function setUnit(exId, u, rec = active()) {
+  const s0 = C.settings();
+  const units = { ...(s0.units || {}) };
+  // Dumbbells are one rack: they change together.
+  const ids = exInfo(exId).load === "db" ? Object.keys(EXERCISES).filter((id) => EXERCISES[id].load === "db") : [exId];
+  for (const id of ids) {
+    if (u === (s0.unit === "lb" ? "lb" : "kg")) delete units[id];
+    else units[id] = u;
+  }
+  C.setSettings({ units });
+  for (const id of ids) snapSession(rec, id);
+}
+
+// The sets still to do in a session, moved to the nearest weight on each exercise's grid in its
+// current unit (after a change of unit). One exercise, or all of them.
+export function snapSession(rec = active(), only = null) {
+  if (!rec || !rec.plan) return;
+  const S1 = SD();
+  const ids = new Set(rec.sets.map((s) => s.ex).filter((id) => hasWeight(id) && (!only || id === only)));
+  for (const exId of ids) {
+    const u = L.unitOf(exId, S1);
+    const grid = L.gridFor(exId, C.db.records, S1, u);
+    const move = (w) => (w === null || w === undefined || w === "" ? w : L.fromU(L.snap(L.toU(w, u), grid, "near"), u));
+    for (const s of rec.sets)
+      if (!s.done && s.ex === exId) {
+        s.w = move(s.w);
+        if (u === "lb") s.u = "lb";
+        else delete s.u;
+      }
+    for (const b of rec.plan.blocks)
+      for (const it of b.items)
+        if (it.ex === exId) {
+          (it.targets || []).forEach((tg) => (tg.w = move(tg.w)));
+          (it.warm || []).forEach((x) => (x.w = move(x.w)));
+          if (it.suggestion) it.suggestion = { ...it.suggestion, w: move(it.suggestion.w), u };
+        }
+  }
+  S.upsert(C.db, rec);
+}
+
+// After a new body weight: first guesses not yet lifted are worked out again.
+function refreshGuesses(rec) {
+  if (!rec || !rec.plan) return;
+  for (const [bi, b] of rec.plan.blocks.entries())
+    b.items.forEach((it, ii) => {
+      if (!it.suggestion || it.suggestion.basis !== "new" || rec.sets.some((s) => s.b === bi && s.i === ii && s.done)) return;
+      const sug = E.suggestLoad(it.ex, C.db.records, it.reps, { todayISO: rec.date, settings: C.settings(), rir: rec.plan.rir });
+      it.suggestion = sug;
+      it.targets = (it.targets || []).map((tg, k) => ({ ...tg, w: sug.w }));
+      for (const s of rec.sets) if (s.b === bi && s.i === ii && !s.done && !s.editedW) s.w = sug.w;
+    });
   S.upsert(C.db, rec);
 }
 
@@ -856,7 +1014,7 @@ export function finishLift(rec, { quiet = false } = {}) {
   rec.planned = rec.plan.blocks.flatMap((b) =>
     b.items.map((it) => ({ ex: it.ex, sets: it.sets, reps: it.reps, w: it.targets && it.targets[0] ? it.targets[0].w : null, optional: !!b.optional || undefined })),
   );
-  rec.sets = doneSets.map((s) => ({ ex: s.ex, w: hasWeight(s.ex) && s.w !== undefined ? s.w : null, r: s.r, done: true, t: s.t, opt: rec.plan.blocks[s.b] && rec.plan.blocks[s.b].optional ? true : undefined }));
+  rec.sets = doneSets.map((s) => ({ ex: s.ex, w: hasWeight(s.ex) && s.w !== undefined ? s.w : null, r: s.r, done: true, t: s.t, opt: rec.plan.blocks[s.b] && rec.plan.blocks[s.b].optional ? true : undefined, u: s.u === "lb" && hasWeight(s.ex) ? "lb" : undefined }));
   rec.prs = rec.prs.map((p) => ({ ex: p.ex, type: p.type, text: p.text }));
   rec.status = "done";
   rec.end = end;

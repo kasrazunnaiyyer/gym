@@ -92,6 +92,13 @@ export const PROGRESSION = {
   dropAfterMisses: 2, // sessions in a row below the bottom of the range before the weight drops
   dropFactor: 0.9,
   e1rmMaxReps: 12, // estimated 1RM only from sets of 12 reps or fewer
+  prMargin: 0.02, // an estimated-max record beats the old one by 2%: a true max varies about 2% day to day (Amdi 2026)
+  wayOver: 3, // reps past the top of the range that mean the weight was far too light
+  bigJump: 0.15, // a next step over 15% of the load is a big jump (light dumbbells, cable stacks)
+  bigJumpExtra: 2, // before a big jump: the top of the range plus 2 on every set
+  bigStepCap: 1.1, // a bigger step is at most +10%...
+  calibrationCap: 1.25, // ...or +25% in the first two sessions of an exercise, while its weight is still being found
+  bestMinReps: 5, // a set counts as a best weight from 5 reps
 };
 
 // A partial session moves the rotation on only if at least this share of its working sets was done.

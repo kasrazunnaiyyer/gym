@@ -2032,7 +2032,23 @@ body.focus #toast {
   }
 }
 .setcard .ex-body {
-  gap: 14px;
+  gap: 10px;
+  margin-top: -44px;
+}
+/* The set screen carries the numbers block too (1.2.0): a shorter picture and tighter dials keep
+   the Done button on a 375 x 812 phone without scrolling. */
+.setcard .ex-media {
+  aspect-ratio: 2.3 / 1;
+}
+.setcard .ex-name {
+  font-size: clamp(1.7rem, 8vw, 2.3rem);
+}
+.setcard .dial-btn {
+  height: 56px;
+}
+.setcard .dial-val input {
+  font-size: clamp(2.3rem, 11.5vw, 3rem);
+  line-height: 1;
 }
 .dial {
   display: grid;
@@ -2406,4 +2422,162 @@ body.focus #toast {
 }
 .cal:active {
   transform: scale(0.95);
+}
+
+/* ---------- Last time, best, today (1.2.0) ---------- */
+.nums {
+  display: grid;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: 6px 12px;
+  background: #0a0c12;
+}
+.nrow {
+  display: grid;
+  grid-template-columns: 5.6em 1fr auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 0;
+}
+.nrow + .nrow {
+  border-top: 1px solid var(--line);
+}
+.nrow span {
+  font-size: 0.68rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  font-weight: 700;
+}
+.nrow b {
+  font-weight: 600;
+  font-size: 1rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nrow i {
+  font-style: normal;
+  font-size: 0.76rem;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.nrow.today span,
+.nrow.today b {
+  color: var(--gold);
+}
+.nrow.today b {
+  font-weight: 700;
+}
+.nrow.today i {
+  color: var(--ink);
+}
+.why {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.4;
+  color: var(--muted);
+}
+.why.adj {
+  color: var(--gold);
+}
+.linkish {
+  display: inline;
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: rgba(255, 200, 61, 0.6);
+  text-underline-offset: 2px;
+}
+.unit-btn {
+  border: 0;
+  background: none;
+  padding: 4px 8px;
+  margin: -2px 0 0;
+  font-size: 0.66rem;
+  letter-spacing: 0.2em;
+  color: var(--muted);
+  font-weight: 700;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.unit-btn::after {
+  content: "";
+  width: 5px;
+  height: 5px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: translateY(-2px) rotate(45deg);
+}
+.unit-btn:active {
+  color: var(--gold);
+}
+.prtag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--gold);
+  color: #000;
+  font-size: 0.62rem;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  vertical-align: 2px;
+}
+.bw-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  text-align: left;
+  color: inherit;
+  font: inherit;
+}
+.bw-card svg {
+  width: 92px;
+  height: 34px;
+  flex: none;
+}
+.bw-num {
+  font-family: var(--display);
+  font-size: 2.2rem;
+  line-height: 1.05;
+  font-variant-numeric: tabular-nums;
+}
+.bw-num small {
+  font-family: inherit;
+  font-size: 0.9rem;
+  color: var(--muted);
+}
+.seg {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #0a0c12;
+}
+.seg button {
+  height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 700;
+}
+.seg button.on {
+  background: var(--gold);
+  color: #000;
 }

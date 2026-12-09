@@ -36,6 +36,23 @@ export function repRange([lo, hi], unit = "reps") {
 }
 export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
 
+// "today", "yesterday", a weekday in the last week, then "4 Jan".
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WD = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+export function shortDate(iso, todayISO) {
+  if (!iso) return "today";
+  const [y, m, d] = String(iso).split("-").map(Number);
+  const at = Date.UTC(y, m - 1, d);
+  if (todayISO) {
+    const [ty, tm, td] = String(todayISO).split("-").map(Number);
+    const days = Math.round((Date.UTC(ty, tm - 1, td) - at) / 864e5);
+    if (days === 0) return "today";
+    if (days === 1) return "yesterday";
+    if (days > 1 && days < 7) return WD[new Date(at).getUTCDay()];
+  }
+  return `${d} ${MON[m - 1]}`;
+}
+
 // ---------- Toast ----------
 let toastTimer = null;
 export function toast(text, action, onAction, ms = 3200) {
