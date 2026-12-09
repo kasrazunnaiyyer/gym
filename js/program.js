@@ -1,0 +1,264 @@
+// The training program as data: sessions, phases, the week, cardio, mobility, travel.
+// Source: health/training-plan.md, v2 (chosen 2026-12-09). Change the plan there first, then here.
+//
+// Lift blocks: { ex, sets, reps: [lo, hi], rest (seconds after the set), p2 (sets in phase 2),
+//   minPhase (first phase it appears), optional (shown as "if time"), extra (full body only,
+//   left out in phase 1) } or a superset { pair: [itemA, itemB], rest } where each item is
+//   { ex, sets, reps, p2 }.
+
+export const PROGRAM_VERSION = "v2-2026-12-09";
+
+export const DATES = {
+  intro: "2026-12-12", // the first light session
+  week1: "2026-12-14", // Monday of program week 1; deload weeks count from here
+  runWalkFrom: "2026-12-15",
+};
+
+export const ROTATION = ["UA", "LA", "UB", "LB"];
+
+export const SESSIONS = {
+  UA: {
+    name: "Upper A",
+    focus: "Shoulders",
+    kind: "upper",
+    minutes: 60,
+    blocks: [
+      { ex: "db_shoulder_press", sets: 3, reps: [6, 10], rest: 150 },
+      { ex: "cable_lateral", sets: 4, reps: [12, 20], rest: 60, p2: 3 },
+      { ex: "lat_pulldown", sets: 3, reps: [8, 12], rest: 120 },
+      { ex: "incline_db_press", sets: 3, reps: [8, 12], rest: 120 },
+      { ex: "chest_supported_row", sets: 3, reps: [8, 12], rest: 120 },
+      {
+        pair: [
+          { ex: "incline_db_curl", sets: 3, reps: [10, 15] },
+          { ex: "overhead_rope_ext", sets: 3, reps: [10, 15] },
+        ],
+        rest: 90,
+      },
+      { ex: "reverse_pec_deck", sets: 2, reps: [15, 20], rest: 60 },
+    ],
+  },
+  LA: {
+    name: "Lower A",
+    focus: "Hack squat",
+    kind: "lower",
+    minutes: 60,
+    blocks: [
+      { ex: "box_jump", sets: 3, reps: [3, 3], rest: 60, minPhase: 3 },
+      { ex: "hack_squat", sets: 3, reps: [6, 10], rest: 150 },
+      { ex: "rdl", sets: 3, reps: [8, 10], rest: 150 },
+      { ex: "leg_extension", sets: 3, reps: [12, 15], rest: 75 },
+      { ex: "seated_leg_curl", sets: 3, reps: [10, 15], rest: 75 },
+      {
+        pair: [
+          { ex: "standing_calf", sets: 3, reps: [10, 15] },
+          { ex: "db_lateral", sets: 3, reps: [12, 20], p2: 3 },
+        ],
+        rest: 60,
+      },
+      { ex: "cable_crunch", sets: 2, reps: [10, 15], rest: 60 },
+    ],
+  },
+  UB: {
+    name: "Upper B",
+    focus: "Lats",
+    kind: "upper",
+    minutes: 60,
+    blocks: [
+      { ex: "pull_up", sets: 3, reps: [6, 10], rest: 150 },
+      { ex: "single_arm_cable_row", sets: 3, reps: [10, 12], rest: 90 },
+      { ex: "chest_press", sets: 3, reps: [8, 12], rest: 120 },
+      { ex: "db_lateral", sets: 4, reps: [12, 20], rest: 60, p2: 3 },
+      { ex: "pec_deck", sets: 2, reps: [12, 15], rest: 60 },
+      { ex: "face_pull", sets: 2, reps: [15, 20], rest: 60 },
+      {
+        pair: [
+          { ex: "preacher_curl", sets: 3, reps: [10, 15] },
+          { ex: "rope_pushdown", sets: 3, reps: [10, 15] },
+        ],
+        rest: 90,
+      },
+      { ex: "hammer_curl", sets: 2, reps: [10, 15], rest: 60, optional: true },
+    ],
+  },
+  LB: {
+    name: "Lower B",
+    focus: "Split squat",
+    kind: "lower",
+    minutes: 60,
+    blocks: [
+      { ex: "broad_jump", sets: 3, reps: [3, 3], rest: 60, minPhase: 3 },
+      { ex: "bulgarian_split_squat", sets: 3, reps: [8, 12], rest: 90 },
+      { ex: "leg_press", sets: 3, reps: [10, 15], rest: 120 },
+      { ex: "lying_leg_curl", sets: 3, reps: [10, 15], rest: 75 },
+      { ex: "back_extension", sets: 2, reps: [10, 15], rest: 75 },
+      { ex: "adductor_machine", sets: 2, reps: [12, 15], rest: 60 },
+      {
+        pair: [
+          { ex: "seated_calf", sets: 3, reps: [12, 15] },
+          { ex: "cable_lateral", sets: 3, reps: [12, 20], p2: 3 },
+        ],
+        rest: 60,
+      },
+      { ex: "farmers_carry", sets: 2, reps: [30, 40], rest: 90 },
+    ],
+  },
+  // Phase 1 (the first two weeks back) and any week that calls for full body.
+  FB: {
+    name: "Full body",
+    focus: "Everything, twice",
+    kind: "full",
+    minutes: 45,
+    blocks: [
+      { ex: "leg_press", sets: 2, reps: [10, 12], rest: 120 },
+      { ex: "chest_press", sets: 2, reps: [10, 12], rest: 120 },
+      { ex: "lat_pulldown", sets: 2, reps: [10, 12], rest: 120 },
+      { ex: "seated_cable_row", sets: 2, reps: [10, 12], rest: 90 },
+      { ex: "db_shoulder_press", sets: 2, reps: [10, 12], rest: 90 },
+      { ex: "db_lateral", sets: 2, reps: [12, 15], rest: 60 },
+      { ex: "rdl", sets: 2, reps: [8, 10], rest: 120, extra: true },
+      {
+        pair: [
+          { ex: "db_curl", sets: 2, reps: [10, 15] },
+          { ex: "rope_pushdown", sets: 2, reps: [10, 15] },
+        ],
+        rest: 90,
+        extra: true,
+      },
+    ],
+  },
+  // A short day: 30 minutes, the big movements only.
+  EXPRESS: {
+    name: "Express",
+    focus: "30 minutes",
+    kind: "full",
+    minutes: 30,
+    blocks: [
+      { ex: "leg_press", sets: 2, reps: [10, 12], rest: 90 },
+      { ex: "chest_press", sets: 2, reps: [10, 12], rest: 90 },
+      { ex: "lat_pulldown", sets: 2, reps: [10, 12], rest: 90 },
+      { ex: "db_lateral", sets: 2, reps: [12, 15], rest: 45 },
+      {
+        pair: [
+          { ex: "db_curl", sets: 2, reps: [10, 15] },
+          { ex: "rope_pushdown", sets: 2, reps: [10, 15] },
+        ],
+        rest: 60,
+      },
+    ],
+  },
+  // The very first session: light, about 30 minutes.
+  INTRO: {
+    name: "First session",
+    focus: "Light start",
+    kind: "full",
+    minutes: 30,
+    rir: 4,
+    note: "Light on purpose. Every set should feel like 4 or 5 more reps were there.",
+    blocks: [
+      { ex: "leg_press", sets: 2, reps: [12, 12], rest: 90 },
+      { ex: "chest_press", sets: 2, reps: [12, 12], rest: 90 },
+      { ex: "lat_pulldown", sets: 2, reps: [12, 12], rest: 90 },
+      { ex: "seated_cable_row", sets: 2, reps: [12, 12], rest: 90 },
+    ],
+  },
+};
+
+// Effort targets by phase (reps in reserve: how many more clean reps were left).
+export const PHASES = {
+  0: { name: "First session", rir: 4, label: "Easy start" },
+  1: { name: "Re-entry", rir: 3, label: "Weeks 1-2: full body, 2 sets, 3 reps in reserve", sessionsToAdvance: 5, minDays: 9 },
+  2: { name: "Build", rir: 2, rirText: "2-3", label: "Weeks 3-4: upper/lower, 2 sets (lateral raises 3)", sessionsToAdvance: 7, minDays: 9 },
+  3: { name: "Full program", rir: 1, rirText: "1-2", label: "Full sets, jumps, intervals" },
+};
+
+// Preferred day type per ISO weekday (1 = Monday), used when the week is on track.
+export const TEMPLATE = {
+  1: { 1: "LIFT", 2: "EASY", 3: "LIFT", 4: "EASY", 5: "LIFT", 6: "EASY", 7: "REST" },
+  2: { 1: "LIFT", 2: "LIFT", 3: "EASY", 4: "LIFT", 5: "LIFT", 6: "EASY", 7: "REST" },
+  3: { 1: "LIFT", 2: "LIFT", 3: "EASY", 4: "LIFT", 5: "LIFT", 6: "INTERVALS", 7: "REST" },
+};
+
+// What a full week holds, by phase.
+export const WEEK_TARGETS = {
+  1: { lifts: 3, cardio: 3 },
+  2: { lifts: 4, cardio: 2 },
+  3: { lifts: 4, cardio: 2 },
+};
+
+export const WARMUP = {
+  upper: [
+    { ex: "bike", text: "5 min easy" },
+    { ex: "band_pull_apart", text: "2 x 15" },
+  ],
+  lower: [
+    { ex: "bike", text: "5 min easy" },
+    { ex: "bw_squat", text: "10 slow reps" },
+    { ex: "leg_swing", text: "10 each way, each leg" },
+  ],
+  full: [
+    { ex: "bike", text: "5 min easy" },
+    { ex: "band_pull_apart", text: "15" },
+    { ex: "bw_squat", text: "10 slow reps" },
+  ],
+};
+
+export const CARDIO = {
+  EASY: {
+    name: "Easy cardio",
+    minutes: { 0: [30, 40], 1: [30, 40], 2: [40, 45], 3: [40, 45] },
+    machines: ["bike", "incline_walk", "cross_trainer", "rower", "swim", "run_walk"],
+    talk: "Easy means you can talk in full sentences.",
+  },
+  INTERVALS: {
+    name: "Intervals 4x4",
+    machines: ["bike", "rower", "incline_walk"],
+    talk: "Hard means only a few words at a time. Easy means you get your breath back.",
+    steps: [
+      { label: "Warm-up", sec: 600, zone: "easy" },
+      { label: "Hard 1 of 4", sec: 240, zone: "hard" },
+      { label: "Easy", sec: 180, zone: "easy" },
+      { label: "Hard 2 of 4", sec: 240, zone: "hard" },
+      { label: "Easy", sec: 180, zone: "easy" },
+      { label: "Hard 3 of 4", sec: 240, zone: "hard" },
+      { label: "Easy", sec: 180, zone: "easy" },
+      { label: "Hard 4 of 4", sec: 240, zone: "hard" },
+      { label: "Cool-down", sec: 300, zone: "easy" },
+    ],
+  },
+};
+
+// The 10-minute morning mobility flow.
+export const MOBILITY = [
+  { ex: "hip_90_90", sec: 60, label: "Switch slowly" },
+  { ex: "deep_squat_hold", sec: 30, label: "Hold 1 of 2" },
+  { ex: "deep_squat_hold", sec: 30, label: "Hold 2 of 2" },
+  { ex: "couch_stretch", sec: 45, label: "Left leg back" },
+  { ex: "couch_stretch", sec: 45, label: "Right leg back" },
+  { ex: "worlds_greatest", sec: 75, label: "5 a side" },
+  { ex: "open_book", sec: 75, label: "8 a side" },
+  { ex: "wall_slide", sec: 45, label: "10 slow reps" },
+  { ex: "dog_to_cobra", sec: 60, label: "5 slow reps" },
+];
+
+// No gym: a 20-minute room circuit, 4 rounds.
+export const TRAVEL = {
+  name: "Room circuit",
+  focus: "20 minutes, no gym",
+  rounds: 4,
+  restBetween: 60,
+  items: [
+    { ex: "push_up", reps: "10-15" },
+    { ex: "bulgarian_split_squat", reps: "10 a leg", note: "Rear foot on the bed, no weight" },
+    { ex: "pike_push_up", reps: "8-10" },
+    { ex: "prone_y_raise", reps: "15" },
+    { ex: "plank", reps: "30 s" },
+  ],
+};
+
+// The three check numbers, recorded in every deload week.
+export const CHECKS = [
+  { id: "chinups", short: "Chins", label: "Strict chin-ups", unit: "reps", hint: "Palms facing you, from a dead hang, chin over the bar. Count clean reps." },
+  { id: "hang", short: "Hang", label: "Dead hang", unit: "s", hint: "Straight arms until the grip gives." },
+  { id: "fourByFour", short: "4x4", label: "4x4 average", unit: "W or km/h", hint: "The average of the four hard bouts on Saturday, on the same machine each time." },
+];

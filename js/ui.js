@@ -1,0 +1,120 @@
+// Small DOM helpers shared by the screens.
+
+import { EXERCISES } from "./exercises.js";
+
+export const $ = (s, el = document) => el.querySelector(s);
+export const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+
+export function imgSrc(id, fallback) {
+  const e = EXERCISES[id];
+  if (e && !e.noImage) return `img/ex/${id}.webp`;
+  if (fallback && EXERCISES[fallback] && !EXERCISES[fallback].noImage) return `img/ex/${fallback}.webp`;
+  return null;
+}
+export function thumb(id, fallback, cls = "") {
+  const src = imgSrc(id, fallback);
+  return src ? `<img class="${cls}" src="${src}" alt="" loading="lazy" decoding="async">` : `<div class="thumb-ph ${cls}"></div>`;
+}
+
+export const kg = (w) => (w === null || w === undefined || w === "" ? "" : String(Math.round(Number(w) * 100) / 100));
+export function mmss(sec) {
+  sec = Math.max(0, Math.round(sec));
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}` : `${m}:${String(s).padStart(2, "0")}`;
+}
+export function restText(sec) {
+  if (!sec) return "No rest";
+  if (sec < 60) return `${sec} s`;
+  return sec % 60 ? `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}` : `${sec / 60} min`;
+}
+export function repRange([lo, hi], unit = "reps") {
+  const u = unit === "sec" ? " s" : unit === "m" ? " m" : "";
+  return lo === hi ? `${lo}${u}` : `${lo}–${hi}${u}`;
+}
+export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
+// ---------- Toast ----------
+let toastTimer = null;
+export function toast(text, action, onAction, ms = 3200) {
+  const el = $("#toast");
+  el.innerHTML = `<span>${esc(text)}</span>${action ? `<button type="button">${esc(action)}</button>` : ""}`;
+  if (action) el.querySelector("button").onclick = () => {
+    el.classList.remove("on");
+    onAction && onAction();
+  };
+  el.classList.add("on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove("on"), ms);
+}
+
+// ---------- Android back gesture ----------
+// One history entry is held while a sheet or a session is open, so the gesture lands in the app
+// (popstate) instead of closing it.
+let guarded = false;
+export function guardBack() {
+  if (guarded) return;
+  try {
+    history.pushState({ gym: 1 }, "");
+    guarded = true;
+  } catch {}
+}
+export function unguardBack() {
+  guarded = false;
+}
+
+// ---------- Bottom sheet ----------
+let onSheetClose = null;
+export function openSheet(html, onClose) {
+  guardBack();
+  const sheet = $("#sheet");
+  $("#sheetBody").innerHTML = html;
+  sheet.classList.add("open");
+  sheet.setAttribute("aria-hidden", "false");
+  onSheetClose = onClose || null;
+  const panel = sheet.querySelector(".sheet-panel");
+  panel.scrollTop = 0;
+}
+export function closeSheet() {
+  const sheet = $("#sheet");
+  if (!sheet.classList.contains("open")) return;
+  sheet.classList.remove("open");
+  sheet.setAttribute("aria-hidden", "true");
+  const cb = onSheetClose;
+  onSheetClose = null;
+  if (cb) cb();
+}
+export const sheetOpen = () => $("#sheet").classList.contains("open");
+
+// A two-choice sheet that resolves to true or false.
+export function confirmSheet(title, body, yes = "Yes", no = "Cancel", danger = false) {
+  return new Promise((resolve) => {
+    let answered = false;
+    openSheet(
+      `<div class="guide"><h2>${esc(title)}</h2>${body ? `<p>${esc(body)}</p>` : ""}
+       <div class="session-actions"><button class="btn" data-confirm="no">${esc(no)}</button><button class="btn ${danger ? "danger" : "gold"}" data-confirm="yes">${esc(yes)}</button></div></div>`,
+      () => !answered && resolve(false),
+    );
+    $$("[data-confirm]", $("#sheetBody")).forEach((b) =>
+      b.addEventListener("click", () => {
+        answered = true;
+        closeSheet();
+        resolve(b.dataset.confirm === "yes");
+      }),
+    );
+  });
+}
+
+export const SVG = {
+  close: `<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>`,
+  info: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>`,
+  swap: `<svg viewBox="0 0 24 24"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>`,
+  gear: `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>`,
+  check: `<svg viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>`,
+  pause: `<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>`,
+  play: `<svg viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z"/></svg>`,
+  skip: `<svg viewBox="0 0 24 24"><path d="M5 5l10 7-10 7zM19 5v14"/></svg>`,
+  back: `<svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg>`,
+};
