@@ -337,8 +337,27 @@ export function fountain(seconds = 1.6) {
 
 let last = 0;
 function frame(now) {
-  const dt = Math.min(0.05, (now - last) / 1000);
+  // A tap handler that runs long stamps `last` after this frame's own time: never step backwards.
+  const dt = Math.max(0, Math.min(0.05, (now - last) / 1000));
   last = now;
+  let more = false;
+  try {
+    draw(dt);
+    more = particles.length > 0 || waves.length > 0;
+  } catch {
+    // A drawing error must not leave the loop marked as running with no frame to come.
+    particles.length = 0;
+    waves.length = 0;
+    resize();
+  }
+  if (more) requestAnimationFrame(frame);
+  else {
+    if (ctx) ctx.clearRect(0, 0, innerWidth, innerHeight);
+    running = false;
+  }
+}
+
+function draw(dt) {
   ctx.clearRect(0, 0, innerWidth, innerHeight);
   ctx.globalCompositeOperation = "lighter";
   for (let i = waves.length - 1; i >= 0; i--) {
@@ -352,7 +371,7 @@ function frame(now) {
     ctx.strokeStyle = `rgba(${w.rgb},${Math.min(1, w.life) * 0.65})`;
     ctx.lineWidth = 2 + w.life * 9;
     ctx.beginPath();
-    ctx.arc(w.x, w.y, w.r, 0, Math.PI * 2);
+    ctx.arc(w.x, w.y, Math.max(0, w.r), 0, Math.PI * 2);
     ctx.stroke();
   }
   for (let i = particles.length - 1; i >= 0; i--) {
@@ -396,11 +415,6 @@ function frame(now) {
     }
   }
   ctx.globalAlpha = 1;
-  if (particles.length || waves.length) requestAnimationFrame(frame);
-  else {
-    ctx.clearRect(0, 0, innerWidth, innerHeight);
-    running = false;
-  }
 }
 
 // ---------- Overlays ----------

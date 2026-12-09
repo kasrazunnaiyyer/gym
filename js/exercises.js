@@ -521,6 +521,9 @@ export const EXERCISES = {
     short: "Back extension",
     kind: "compound",
     load: "bodyweight",
+    // The share of body weight a plate is measured against: the upper body (about 0.68 of body mass)
+    // turns about the hip, and a plate at the chest sits about 1.2x farther out (load.js effective).
+    bodyShare: 0.57,
     group: "hams",
     muscles: "Glutes, hamstrings, lower back",
     setup: "Hip pad just below the hip crease so you can bend at the hips. Arms crossed, or hold a plate.",

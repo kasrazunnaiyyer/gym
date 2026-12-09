@@ -13,7 +13,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.2.1";
+const APP_VERSION = "1.2.2";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -607,7 +607,8 @@ function renderFinish() {
   const tiles = [];
   if (r.kind === "lift" || r.kind === "travel") {
     const U = UNIT();
-    const vol = L.toU(r.sets.reduce((v, s) => v + (EXERCISES[s.ex] && EXERCISES[s.ex].load !== "assist" ? (s.w || 0) * (s.r || 0) : 0), 0), U);
+    // The same count as Progress: weight × reps, without assistance, seconds or metres.
+    const vol = L.toU(r.sets.reduce((v, s) => v + R.setVolume(s), 0), U);
     tiles.push([`${r.sets.length}${r.plannedSets ? `/${r.plannedSets}` : ""}`, "sets"], [`${r.minutes}`, "minutes"]);
     if (vol) tiles.push([vol >= 10000 ? `${(vol / 1000).toFixed(1)}k` : `${Math.round(vol)}`, `${U} moved`]);
     if (r.prs.length) tiles.push([`${r.prs.length}`, r.prs.length === 1 ? "PR" : "PRs"]);
@@ -758,7 +759,7 @@ function recordsCard(t) {
     const best = L.bestOf(id, db.records, S1);
     if (!best) return "";
     const u = L.unitOf(id, S1);
-    const weighted = L.WEIGHT_LOADS.has(EXERCISES[id].load) && (EXERCISES[id].unit || "reps") === "reps";
+    const weighted = L.hasWeight(id) && (EXERCISES[id].unit || "reps") === "reps";
     const pts = E.exerciseHistory(db.records, id, E.addDays(t, 1))
       .slice(0, 14)
       .reverse()
@@ -789,7 +790,7 @@ function bodyweightCard(t) {
 function setBodyweight(kgVal) {
   const t = today();
   const log = (settings().bwLog || []).filter((x) => x && x.d !== t);
-  log.push({ d: t, kg: kgVal });
+  log.push({ d: t, kg: kgVal, t: S.nowISO() });
   setSettings({ bodyweight: kgVal, bwLog: log.slice(-200) });
 }
 
@@ -1039,7 +1040,7 @@ function explainSheet(k) {
       <li><b>Light dumbbells and cables</b>, where one step is a big jump: first 2 reps past the top, so the new weight still lands near the range.</li>
       <li><b>During a session</b>, a set far outside the range changes the next set's weight right away. A planned step up may land a rep or two under the range at first; that is expected.</li>
       <li><b>Below the range</b> twice running without improving: about 10% lighter, then build back past it.</li>
-      <li><b>After a break</b>: lighter for a few sessions, then back to your weights from before it.</li>
+      <li><b>After a break</b> of 5 to 10 days: the same weights, with a rep more left in each set. Up to 8 weeks off: lighter for a few sessions, then back to your weights from before it. Longer: the program starts again at about two thirds of your weights and builds back up.</li>
       <li><b>First time</b> on an exercise: a light guess from your body weight. The first set corrects it.</li></ul>
       <p>The app learns the weights your gym really has from what you log, in kg or lb. Assisted pull-ups run the other way: progress means less assistance.</p>`,
     sets: `<h2>Why count hard sets</h2><p>Muscle growth follows the number of hard sets each muscle gets per week, up to a point. The plan gives each muscle 10 to 20 a week, split over at least two days. The bars fill as you log sets.</p>`,

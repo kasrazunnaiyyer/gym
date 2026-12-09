@@ -238,8 +238,8 @@ function warmStep(rec, i) {
   </div>`;
 }
 
-function toolBtns(it, bi, ii) {
-  const swap = (exInfo(it.ex).swaps || []).length || it.swapped ? `<button class="icon-btn" data-act="swap" data-block="${bi}" data-item="${ii}" aria-label="Swap exercise">${SVG.swap}</button>` : "";
+function toolBtns(it, bi, ii, noSwap = false) {
+  const swap = !noSwap && ((exInfo(it.ex).swaps || []).length || it.swapped) ? `<button class="icon-btn" data-act="swap" data-block="${bi}" data-item="${ii}" aria-label="Swap exercise">${SVG.swap}</button>` : "";
   return `<div class="ex-how row" style="gap:6px">${swap}<button class="icon-btn" data-act="guide" data-ex="${it.ex}" aria-label="How to do it">${SVG.info}</button></div>`;
 }
 
@@ -363,7 +363,7 @@ function setStep(rec, st) {
   const wstep = wt ? L.gridFor(s.ex, C.db.records, SD(), uOf(s.ex)).step || L.defaultStep(s.ex, uOf(s.ex), SD()) || 1 : 1;
   const rstep = E1.unit === "sec" || E1.unit === "m" ? 5 : 1;
   return `<article class="card ex-card setcard" data-row="${st.idx}">
-    <div class="ex-media">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">${tag}</span>${toolBtns(it, st.b, s.i)}</div>
+    <div class="ex-media">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">${tag}</span>${toolBtns(it, st.b, s.i, !!(s.reopened || it.own))}</div>
     <div class="ex-body">
       <div class="eyebrow">${label}</div>
       <h1 class="ex-name">${esc(it.name)}</h1>
@@ -558,7 +558,8 @@ function undoSet(rec, idx) {
     const it = rec.plan.blocks[s.b].items[s.i];
     for (const p of adj.prev || []) {
       const o = rec.sets[p.i];
-      if (!o || o.done) continue;
+      // A set he reopened himself keeps the numbers it was lifted at.
+      if (!o || o.done || o.reopened) continue;
       o.w = p.w;
       o.r = p.r;
       o.editedW = p.editedW;
@@ -572,6 +573,7 @@ function undoSet(rec, idx) {
   rebuildPR(rec, s.ex);
   rec.ui.block = s.b;
   rec.ui.restUntil = 0;
+  delete rec.ui.restWarm;
   lastToggle = Date.now();
   FX.SFX.undo();
   S.upsert(C.db, rec);
@@ -624,7 +626,12 @@ export async function onAct(act, el) {
       const u = uOf(s.ex);
       if (el.dataset.f === "w") {
         const cur = Math.round((L.toU(Number(s.w) || 0, u) || 0) * 4) / 4;
-        s.w = L.fromU(Math.max(0, Math.round((cur + d) * 100) / 100), u);
+        // A set lifted in the other unit shows its weight converted (20 kg as 44 lb), which is not on
+        // the rack: the first tap goes to the next real weight that way (45 on +, 40 on -).
+        const su = s.u === "lb" ? "lb" : "kg";
+        const sn = su !== u && s.w !== null ? L.snap(cur, L.gridFor(s.ex, C.db.records, SD(), u), d > 0 ? "up" : "down") : cur;
+        const next = Math.abs(sn - cur) > 0.01 ? sn : cur + d;
+        s.w = L.fromU(Math.max(0, Math.round(next * 100) / 100), u);
         if (u === "lb") s.u = "lb";
         else delete s.u;
         s.editedW = true;
@@ -697,6 +704,7 @@ export async function onAct(act, el) {
         rec.ui.restUntil = Date.now() + 45000;
         rec.ui.restTotal = 45;
         rec.ui.beeped = {};
+        rec.ui.restWarm = key;
       }
       lastToggle = Date.now();
       FX.setDone(el, { n: 0 });
@@ -732,6 +740,19 @@ export async function onAct(act, el) {
       redoSet(rec, idx);
       return true;
     case "undo-last": {
+      // After the last warm-up set, the last set was that warm-up set.
+      const wk = rec.ui.restWarm;
+      if (wk && rec.ui.warm && rec.ui.warm[wk]) {
+        delete rec.ui.warm[wk];
+        delete rec.ui.restWarm;
+        rec.ui.restUntil = 0;
+        lastToggle = Date.now();
+        FX.SFX.undo();
+        S.upsert(C.db, rec);
+        C.render();
+        window.scrollTo({ top: 0 });
+        return true;
+      }
       const li = lastDoneSet(rec);
       if (li >= 0) undoSet(rec, li);
       return true;
@@ -783,9 +804,12 @@ function rebuildPR(rec, exId) {
     .filter(([s]) => s.done && !s.warm && s.ex === exId && rec.plan.blocks[s.b].type !== "circuit")
     .sort((a, b) => String(a[0].t || "").localeCompare(String(b[0].t || "")) || a[1] - b[1]);
   let best = null;
+  const S0 = C.settings();
   list.forEach(([s, i], k) => {
     const it = rec.plan.blocks[s.b].items[s.i];
-    const hit = E.checkPR(exId, s, before, list.slice(0, k).map(([x]) => x), { todayISO: rec.date, settings: C.settings(), range: it.reps });
+    // Written in the unit the set was lifted in: a set done at 20 kg stays "20 kg", whatever the unit now.
+    const S1 = { ...S0, units: { ...(S0.units || {}), [exId]: s.u === "lb" ? "lb" : "kg" } };
+    const hit = E.checkPR(exId, s, before, list.slice(0, k).map(([x]) => x), { todayISO: rec.date, settings: S1, range: it.reps });
     if (hit && (!best || E.prRank(hit.type) >= E.prRank(best.type))) best = { ex: exId, slot: i, type: hit.type, text: hit.text };
   });
   if (best) rec.prs.push(best);
@@ -832,15 +856,20 @@ function toggleSet(rec, idx, el) {
   s.done = true;
   s.t = S.nowISO();
   delete s.reopened;
+  delete rec.ui.restWarm;
   const b = rec.plan.blocks[s.b];
   const it = b.items[s.i];
-  // The weight carries to the next sets of the same exercise unless he changed them himself. A set
-  // lifted in the other unit (reopened after a switch) carries the nearest weight in the unit now.
-  if (!circuit && hasWeight(s.ex)) {
+  // A fix to an earlier set (a later set of this exercise is already done) changes only that set:
+  // the later set already decided the weight for the sets after it.
+  const fixEarlier = rec.sets.some((o) => o !== s && o.done && o.b === s.b && o.i === s.i && o.ex === s.ex && o.k > s.k);
+  // The weight carries to the next sets of the same exercise in this slot unless he changed them
+  // himself or reopened them. A set lifted in the other unit (reopened after a switch) carries the
+  // nearest weight in the unit now.
+  if (!circuit && hasWeight(s.ex) && !fixEarlier) {
     const su = s.u === "lb" ? "lb" : "kg";
     const carry = su === u0 || s.w === null ? s.w : L.fromU(L.snap(L.toU(s.w, u0), L.gridFor(s.ex, C.db.records, SD(), u0), "near"), u0);
     for (const o of rec.sets)
-      if (o !== s && !o.done && o.ex === s.ex && !o.editedW) {
+      if (o !== s && !o.done && !o.reopened && o.b === s.b && o.i === s.i && o.ex === s.ex && !o.editedW) {
         o.w = carry;
         delete o.w0;
         if (u0 === "lb" && carry !== null) o.u = "lb";
@@ -849,10 +878,10 @@ function toggleSet(rec, idx, el) {
   }
   // A set far outside the range moves the rest of this exercise's sets now, not next session. What
   // was expected at this weight: the recommendation's own estimate, or this set's target.
-  const toDo = rec.sets.filter((o) => !o.done && o.b === s.b && o.i === s.i && o.ex === s.ex);
+  const toDo = fixEarlier ? [] : rec.sets.filter((o) => !o.done && !o.reopened && o.b === s.b && o.i === s.i && o.ex === s.ex);
   const sug = it.ex === s.ex ? it.suggestion || {} : {};
   const tg0 = it.ex === s.ex && it.targets ? it.targets[s.k] : null;
-  const expect = Number.isFinite(sug.est) && sameW(sug.w, s.w) ? sug.est : tg0 && sameW(tg0.w, s.w) ? tg0.r : undefined;
+  const expect = Number.isFinite(sug.est) && sameW(sug.w, s.w) ? sug.est : tg0 && sameW(tg0.w, s.w) ? (Number.isFinite(tg0.est) ? tg0.est : tg0.r) : undefined;
   const prev = toDo.map((o) => ({ i: rec.sets.indexOf(o), w: o.w, r: o.r, u: o.u, editedW: o.editedW, tg: it.targets && it.targets[o.k] ? { ...it.targets[o.k] } : null }));
   const adj = circuit || !toDo.length ? null : E.adjustNext(s.ex, s, { range: it.reps, rir: rec.plan.rir, settings: SD(), history: C.db.records, deload: rec.deload, ramp: !!rec.ramp, expect });
   if (adj) {
@@ -868,7 +897,9 @@ function toggleSet(rec, idx, el) {
     rec.ui.adj = { ...(rec.ui.adj || {}), [`${s.b}-${s.i}`]: { why: adj.why, dir: adj.dir, src: idx, prev } };
   }
   // Today's numbers for the sets still to do follow what he is really lifting.
-  if (!circuit && it.targets && it.ex === s.ex) for (const o of toDo) if (it.targets[o.k]) it.targets[o.k] = { w: o.w, r: o.r };
+  // After a move, the estimate behind it goes with the target: the next set is judged against it.
+  if (!circuit && it.targets && it.ex === s.ex)
+    for (const o of toDo) if (it.targets[o.k]) it.targets[o.k] = { w: o.w, r: o.r, ...(adj && Number.isFinite(adj.est) ? { est: adj.est } : {}) };
 
   // Records: worked out again for this exercise in the order the sets were done. One celebration
   // per exercise per session, for its first record: no chasing.
@@ -958,7 +989,7 @@ function applySwap(rec, bi, ii, id) {
   Object.assign(it, { ex: id, name: E1.name, short: E1.short, unit: E1.unit, load: E1.load, perSide: E1.perSide, swapped: id !== it.base, suggestion: sug, warm: [] });
   it.targets = Array.from({ length: it.sets }, (_, k) => ({ w: sug.w, r: sug.perSet && sug.perSet[k] !== undefined ? sug.perSet[k] : sug.reps }));
   rec.sets.forEach((s) => {
-    if (s.b === bi && s.i === ii && !s.done) {
+    if (s.b === bi && s.i === ii && !s.done && !s.reopened) {
       Object.assign(s, { ex: id, w: sug.w, r: it.targets[s.k] ? it.targets[s.k].r : sug.reps, editedW: false });
       if (sug.u === "lb" && hasWeight(id)) s.u = "lb";
       else delete s.u;

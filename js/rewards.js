@@ -7,7 +7,7 @@ import { EXERCISES } from "./exercises.js";
 
 // Weight moved in a set: weight × reps. Not for assisted moves (the number is the help, not the
 // load) or timed and distance work (seconds and metres are not reps).
-function setVolume(s) {
+export function setVolume(s) {
   const e = EXERCISES[s.ex];
   if (!e || e.load === "assist" || (e.unit && e.unit !== "reps")) return 0;
   return (s.w || 0) * (s.r || 0);

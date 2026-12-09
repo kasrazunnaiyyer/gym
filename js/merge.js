@@ -27,11 +27,13 @@ function mergeSettings(sa, sb) {
     else if (!(k in sb)) useB = false;
     else if (ta[k] || tb[k]) useB = (tb[k] || "") > (ta[k] || "");
     else useB = (sb.updated || "") > (sa.updated || "");
-    // The body-weight log is a list of days, not one value: both copies' days are kept, and on a
-    // day both have, the newer copy's entry wins.
+    // The body-weight log is a list of days, not one value: both copies' days are kept. On a day
+    // both have, the entry written last wins (each carries its time, t); entries from before 1.2.2
+    // have none, and then the newer copy's entry wins.
     if (k === "bwLog" && Array.isArray(sa[k]) && Array.isArray(sb[k])) {
       const byDay = new Map();
-      for (const x of [...(useB ? sa[k] : sb[k]), ...(useB ? sb[k] : sa[k])]) if (x && x.d) byDay.set(x.d, x);
+      const pick = (old, x) => (old.t && x.t ? (x.t >= old.t ? x : old) : old.t ? old : x);
+      for (const x of [...(useB ? sa[k] : sb[k]), ...(useB ? sb[k] : sa[k])]) if (x && x.d) byDay.set(x.d, byDay.has(x.d) ? pick(byDay.get(x.d), x) : x);
       out[k] = [...byDay.values()].sort((x, y) => (x.d < y.d ? -1 : x.d > y.d ? 1 : 0)).slice(-200);
       const st = later(ta[k], tb[k]);
       if (st) stamps[k] = st;
