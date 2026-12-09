@@ -2050,6 +2050,22 @@ body.focus #toast {
   font-size: clamp(2.3rem, 11.5vw, 3rem);
   line-height: 1;
 }
+/* Superset screens carry one more line ("Then straight to..."): on phones up to 880 px tall a
+   shorter picture and one-line chips keep Done above the home indicator (1.2.1, measured at
+   375 x 812, 360 x 800, 390 x 844 and 393 x 852). */
+@media (max-height: 880px) {
+  .setcard .ex-media {
+    aspect-ratio: 3.4 / 1;
+  }
+  .setcard .ex-meta {
+    flex-wrap: nowrap;
+  }
+  .setcard .ex-meta span {
+    font-size: 0.72rem;
+    padding: 4px 8px;
+    white-space: nowrap;
+  }
+}
 .dial {
   display: grid;
   grid-template-columns: 68px 1fr 68px;

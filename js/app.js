@@ -13,7 +13,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.2.0";
+const APP_VERSION = "1.2.1";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -50,7 +50,8 @@ RUN.init({
 const SD = () => E.settingsWithDefaults(settings());
 const UNIT = () => SD().unit;
 // Body weight reads like a scale: tenths of a kg, half pounds.
-const bwNum = (kgVal, U) => (U === "lb" ? String(Math.round((kgVal / L.LB) * 2) / 2) : String(Math.round(kgVal * 10) / 10));
+// Body weight to a tenth of a kg or lb, both ways: 209.4 lb stays 209.4 lb.
+const bwNum = L.bwNum;
 
 // ---------- Render ----------
 
@@ -442,7 +443,9 @@ function peekDay(iso) {
       const by = new Map();
       for (const s of (r.sets || []).filter((x) => x.done && !x.warm)) {
         if (!by.has(s.ex)) by.set(s.ex, []);
-        by.get(s.ex).push(s.w !== null && s.w !== undefined && r.kind === "lift" && L.hasWeight(s.ex) ? `${L.num(s.w, L.unitOf(s.ex, SD()))}×${s.r}` : `${s.r}`);
+        // Each set in the unit it was lifted in, marked when that is not the one in use now.
+        const su = s.u === "lb" ? "lb" : "kg";
+        by.get(s.ex).push(s.w !== null && s.w !== undefined && r.kind === "lift" && L.hasWeight(s.ex) ? `${L.num(s.w, su)}${su !== L.unitOf(s.ex, SD()) ? su : ""}×${s.r}` : `${s.r}`);
       }
       for (const [ex, sets] of by) lines.push(`<div class="pv" data-guide="${ex}">${thumb(ex)}<b>${esc(exInfo(ex).short || exInfo(ex).name)}</b><span class="pv-sets">${esc(sets.join("  "))}</span></div>`);
     }
@@ -759,7 +762,7 @@ function recordsCard(t) {
     const pts = E.exerciseHistory(db.records, id, E.addDays(t, 1))
       .slice(0, 14)
       .reverse()
-      .map((h) => Math.max(...h.sets.map((s) => (weighted ? E.e1rm(L.effective(EXERCISES[id], s.w, S1), Math.min(s.r || 0, 12)) : s.r || 0))));
+      .map((h) => Math.max(...h.sets.map((s) => (weighted ? E.e1rm(L.effective(EXERCISES[id], s.w, S1), Math.min(s.r || 0, 30)) : s.r || 0))));
     return `<button class="lift-row" data-act="guide" data-ex="${id}">${thumb(id)}<div><div style="font-weight:700;font-size:.92rem">${esc(exInfo(id).short || exInfo(id).name)}${recent.has(id) ? ' <span class="prtag">PR</span>' : ""}</div><div class="best">Best ${esc(RUN.fmtSet(id, best.w, best.r, best.u))} · ${esc(shortDate(best.date, t))}</div></div>${spark(pts)}</button>`;
   });
   const all = rows.filter(Boolean);
@@ -992,7 +995,7 @@ function openGuide(id) {
     ${e.setup ? `<div><h4>Set up</h4><p>${esc(e.setup)}</p></div>` : ""}
     ${e.cues && e.cues.length ? `<div><h4>How</h4><ol>${e.cues.map((c) => `<li>${esc(c)}</li>`).join("")}</ol></div>` : ""}
     ${e.mistakes && e.mistakes.length ? `<div><h4>Avoid</h4><ul class="bad">${e.mistakes.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
-    ${e.load === "assist" ? `<p class="muted small">The weight box is the assistance: less assistance is harder. Your body weight is set to ${esc(L.withU(S1.bodyweight, S1.unit))} (Progress, Body weight).</p>` : ""}
+    ${e.load === "assist" ? `<p class="muted small">The weight box is the assistance: less assistance is harder. Your body weight is set to ${esc(`${L.bwNum(S1.bodyweight, S1.unit)} ${S1.unit}`)} (Progress, Body weight).</p>` : ""}
     ${mine}
     ${table}
     ${units}
@@ -1031,10 +1034,12 @@ function explainSheet(k) {
     effort: `<h2>Reps in reserve</h2><p>"Stop 1-2 reps short" means you end the set when one or two more clean reps were left. Growth comes from sets that end close to failure; going all the way to failure on every set adds fatigue more than muscle.</p>
       <ul><li>4-5 left: warm-up feel. The first session.</li><li>3 left: the re-entry weeks.</li><li>2-3 left: the build weeks.</li><li>1-2 left: the full program. The last reps are slow but clean.</li></ul>`,
     progress: `<h2>How the weight is chosen</h2><p>Each exercise has a rep range, like 8–12. Stay at one weight and add a rep each time. When every set reaches the top of the range, the weight goes up one step: the next dumbbell, plate or pin.</p>
-      <ul><li><b>Far past the top</b> (3 reps or more): a bigger step, worked out from what your sets showed, never more than 10% at once.</li>
+      <ul><li><b>First set at the top</b> two sessions running, the other sets within 2 reps: one step up.</li>
+      <li><b>Far past the top</b> (3 reps or more): a bigger step, worked out from what your sets showed: at most 25% more in the first two sessions of an exercise, 10% after that.</li>
       <li><b>Light dumbbells and cables</b>, where one step is a big jump: first 2 reps past the top, so the new weight still lands near the range.</li>
-      <li><b>During a session</b>, a set far outside the range changes the next set's weight right away.</li>
-      <li><b>Below the range</b> twice running without improving, or <b>three sessions with no new rep</b>: about 10% lighter, then build back past it.</li>
+      <li><b>During a session</b>, a set far outside the range changes the next set's weight right away. A planned step up may land a rep or two under the range at first; that is expected.</li>
+      <li><b>Below the range</b> twice running without improving: about 10% lighter, then build back past it.</li>
+      <li><b>After a break</b>: lighter for a few sessions, then back to your weights from before it.</li>
       <li><b>First time</b> on an exercise: a light guess from your body weight. The first set corrects it.</li></ul>
       <p>The app learns the weights your gym really has from what you log, in kg or lb. Assisted pull-ups run the other way: progress means less assistance.</p>`,
     sets: `<h2>Why count hard sets</h2><p>Muscle growth follows the number of hard sets each muscle gets per week, up to a point. The plan gives each muscle 10 to 20 a week, split over at least two days. The bars fill as you log sets.</p>`,
@@ -1135,6 +1140,13 @@ function checksSheet() {
     <button class="start" id="cSave">Save</button></div>`);
   const body = $("#sheetBody");
   $("#cSave", body).addEventListener("click", () => {
+    // A body weight out of any human range is a typo: say so and save nothing.
+    const bwIn = $('[data-check="bodyweight"]', body);
+    const bwV = bwIn ? bwIn.value.trim().replace(",", ".") : "";
+    if (bwV !== "") {
+      const k = L.fromU(Number(bwV), S1.unit);
+      if (!(k >= 30 && k <= 300)) return toast(`Enter a body weight in ${S1.unit}.`);
+    }
     const values = {};
     let any = false;
     $$("[data-check]", body).forEach((i) => {
@@ -1144,6 +1156,7 @@ function checksSheet() {
       if (isNaN(n)) return;
       if (i.dataset.check === "bodyweight") {
         n = L.fromU(n, S1.unit);
+        if (!(n >= 30 && n <= 300)) return;
         setBodyweight(n);
       }
       values[i.dataset.check] = n;

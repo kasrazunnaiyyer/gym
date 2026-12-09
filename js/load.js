@@ -7,7 +7,7 @@
 // The rules and the studies behind them are in README.md, "How the weight is chosen".
 
 import { STEPS, ex as exInfo } from "./exercises.js";
-import { PROGRESSION as P } from "./rules.js";
+import { PROGRESSION as P, GAP_TIERS } from "./rules.js";
 
 export const LB = 0.45359237;
 // The smallest usual jump for each kind of kit, in pounds (the kg steps are STEPS in exercises.js).
@@ -47,12 +47,19 @@ export function num(kg, u) {
   return String(r === 0 ? 0 : r);
 }
 export const withU = (kg, u) => (isNum(kg) ? `${num(kg, u)} ${u}` : "");
+// Body weight as a scale shows it: tenths, in kg or lb.
+export const bwNum = (kg, u) => (isNum(kg) ? String(Math.round(toU(kg, u) * 10) / 10) : "");
 
 // ---------- The weights his gym has ----------
 // Each exercise moves on a grid: a step and a starting point, in its own unit. Until he logs
 // something, the usual step for the kit. Once a logged weight does not fit it (12.5 kg dumbbells on
-// a 2 kg grid, a stack of 7 kg plates), the grid that fits everything he logged. Dumbbells share
-// one rack across exercises; every machine and cable stack has its own.
+// a 2 kg grid, a stack of 7 kg plates), the step that fits what he logged. Every machine and cable
+// stack has its own grid; dumbbells share one rack across exercises.
+//
+// A typo must not teach the app a step that does not exist. A weight logged in only one set, and
+// not the weight an exercise was last done at, counts only if it does not make the step finer. A
+// rack with no common step (1 kg steps up to 10, then 12.5, 15...) uses the spacing of the weights
+// he used most recently on that exercise.
 
 const Q = 4; // weights are compared in quarter units
 function gcd(a, b) {
@@ -60,6 +67,49 @@ function gcd(a, b) {
   b = Math.abs(b);
   while (b) [a, b] = [b, a % b];
   return a;
+}
+// The usual steps, largest first: dumbbells, and the add-on plates of any other kit.
+const USUAL = { kg: { db: [2.5, 2, 1.25, 1], other: [2.5, 2, 1.25, 1, 0.5] }, lb: { db: [5, 2.5, 1], other: [5, 2.5, 1] } };
+// A learned step outside these is not a real step: two weights far apart, or a typo.
+const STEP_RANGE = { kg: { db: [1, 2.5], barbell: [0.5, 5], other: [0.5, 10] }, lb: { db: [1, 5], barbell: [1, 10], other: [1, 20] } };
+
+// The step that fits a list of weights (quarter units, sorted, distinct), or 0 if none does.
+function stepFrom(qs, kit, u) {
+  const usual = USUAL[u][kit === "db" ? "db" : "other"].map((x) => x * Q);
+  const [lo, hi] = (STEP_RANGE[u][kit] || STEP_RANGE[u].other).map((x) => x * Q);
+  // One weight: the largest usual step it sits on.
+  if (qs.length === 1) return usual.find((c) => qs[0] % c === 0) || 0;
+  let g = 0;
+  for (let k = 1; k < qs.length; k++) g = gcd(g, qs[k] - qs[k - 1]);
+  // Dumbbells: two exercises sit far apart on the rack (5 kg raises, 10 kg presses), so the gap
+  // between them is not a step. The largest usual step that fits both.
+  if (kit === "db") g = usual.find((c) => g % c === 0) || 0;
+  return g >= lo && g <= hi ? g : 0;
+}
+
+// What he logged on this kit in unit u: sets per weight (quarter units), the weights of this
+// exercise with when he last used each, and every exercise's latest main weight.
+function logged(history, exId, shared, u) {
+  const vals = new Map();
+  const own = new Map();
+  const latest = new Map();
+  const recs = (history || []).filter((r) => r && r.status === "done" && r.kind === "lift").sort(byTime);
+  recs.forEach((r, ri) => {
+    const by = new Map();
+    for (const s of r.sets || []) {
+      if (!s || !s.done || s.warm || !isNum(s.w) || (s.u === "lb" ? "lb" : "kg") !== u) continue;
+      if (s.ex !== exId && !(shared && exInfo(s.ex).load === "db")) continue;
+      const v = toU(s.w, u) * Q;
+      const q = Math.round(v);
+      if (q <= 0 || Math.abs(v - q) >= 0.05) continue;
+      vals.set(q, (vals.get(q) || 0) + 1);
+      if (s.ex === exId) own.set(q, ri);
+      if (!by.has(s.ex)) by.set(s.ex, []);
+      by.get(s.ex).push({ w: q });
+    }
+    for (const [id, list] of by) latest.set(id, mainWeight(list));
+  });
+  return { vals, own, latest };
 }
 
 export function defaultStep(exId, u, S = {}) {
@@ -74,39 +124,51 @@ export function gridFor(exId, history, S = {}, u = unitOf(exId, S)) {
   const step0 = defaultStep(exId, u, S);
   if (!step0) return { step: 0, base: 0 };
   const E = exInfo(exId);
-  const rack = (id) => id === exId || (E.load === "db" && exInfo(id).load === "db");
-  const seen = new Set();
-  for (const r of history || []) {
-    if (!r || r.status !== "done" || r.kind !== "lift") continue;
-    for (const s of r.sets || []) {
-      if (!s || !s.done || s.warm || !rack(s.ex) || !isNum(s.w) || (s.u === "lb" ? "lb" : "kg") !== u) continue;
-      const v = toU(s.w, u) * Q;
-      const q = Math.round(v);
-      if (q > 0 && Math.abs(v - q) < 0.05) seen.add(q);
-    }
-  }
-  const vals = [...seen].sort((a, b) => a - b);
+  const kit = E.load === "db" ? "db" : E.load === "barbell" ? "barbell" : "other";
   const d = Math.round(step0 * Q);
-  if (!vals.length || vals.every((q) => q % d === 0)) return { step: step0, base: 0 };
-  const min = (u === "lb" ? 1 : 0.5) * Q;
-  let g = 0;
-  for (let k = 1; k < vals.length; k++) g = gcd(g, vals[k] - vals[k - 1]);
-  // One odd weight only: the largest usual step it fits.
-  if (!g) g = (u === "lb" ? [5, 2.5, 1] : [2.5, 2, 1.25, 1, 0.5]).map((x) => x * Q).find((c) => vals[0] % c === 0) || min;
-  g = Math.max(g, min);
-  return { step: g / Q, base: (vals[0] % g) / Q, learned: true };
+  const { vals, own, latest } = logged(history, exId, kit === "db", u);
+  const all = [...vals.keys()].sort((a, b) => a - b);
+  const now = new Set(latest.values());
+  if (!all.length) return { step: step0, base: 0 };
+  const sure = all.filter((q) => vals.get(q) >= 2 || now.has(q));
+  const learn = (qs) => {
+    if (!qs.length) return { g: 0 };
+    if (qs.every((q) => q % d === 0)) return { g: d, base: 0, plain: true };
+    // One weight off the usual steps on a machine or stack (a 31.5 kg pin): the usual step through it.
+    if (qs.length === 1 && kit !== "db") return { g: d, base: qs[0] % d };
+    const g = stepFrom(qs, kit, u);
+    return { g, base: g ? qs[0] % g : 0 };
+  };
+  // From the weights he surely has, and from all of them: the coarser step wins, so one odd set
+  // never makes the grid finer.
+  const a = learn(sure);
+  const b = learn(all);
+  const best = b.g > a.g ? b : a;
+  if (best.g) return best.plain ? { step: step0, base: 0 } : { step: best.g / Q, base: best.base / Q, learned: true };
+  // No common step on the rack: the spacing of this exercise's latest weights.
+  const mine = [...own.entries()].sort((x, y) => y[1] - x[1]).map(([q]) => q);
+  for (const list of [mine.filter((q) => sure.includes(q)), mine])
+    for (let k = list.length; k >= 1; k--) {
+      const pick = list.slice(0, k).sort((x, y) => x - y);
+      const s = stepFrom(pick, kit, u);
+      if (s) return { step: s / Q, base: (pick[0] % s) / Q, learned: true };
+    }
+  return { step: step0, base: 0 };
 }
 
 export function snap(v, grid, mode = "near") {
   if (!grid || !grid.step || !isNum(v)) return v;
   const k = (v - grid.base) / grid.step;
-  const n = mode === "down" ? Math.floor(k + EPS) : mode === "up" ? Math.ceil(k - EPS) : Math.round(k);
+  // A hundredth of a step of slack: a pound weight is stored in kg to 3 decimals, so 100 lb reads
+  // back as 99.9995 lb and must not round down to 90.
+  const n = mode === "down" ? Math.floor(k + 0.01) : mode === "up" ? Math.ceil(k - 0.01) : Math.round(k);
   return Math.round((grid.base + n * grid.step) * 10000) / 10000;
 }
 
-// The lightest weight there is: the empty bar, or the first step. No assistance at all for pull-ups.
+// The lightest weight there is: the empty bar, or the first step. No assistance at all for pull-ups,
+// no plate at all for a bodyweight move.
 function lightest(E, grid, u) {
-  if (E.load === "assist") return 0;
+  if (E.load === "assist" || E.load === "bodyweight") return 0;
   const first = grid.base > EPS ? grid.base : grid.step;
   return E.load === "barbell" ? Math.max(first, BAR[u]) : first;
 }
@@ -143,17 +205,23 @@ export function exerciseHistory(history, exId, beforeISO = "9999-12-31") {
     .filter((r) => r && r.status === "done" && r.kind === "lift" && r.date < beforeISO)
     .sort(byTime)
     .reverse()
-    .map((r) => ({ date: r.date, id: r.id, deload: !!r.deload, ramp: !!r.ramp, sets: (r.sets || []).filter((s) => s && s.done && !s.warm && s.ex === exId) }))
+    .map((r) => ({ date: r.date, id: r.id, deload: !!r.deload, ramp: !!r.ramp, rampTier: (r.ramp && r.ramp.tier) || null, sets: (r.sets || []).filter((s) => s && s.done && !s.warm && s.ex === exId) }))
     .filter((x) => x.sets.length);
 }
 
-// The weight most sets were done at (ties: the heavier).
+// The weight most sets were done at. On a tie, the one the exercise ended on: after a set far off
+// the range the app moves the rest, and that weight is the one to carry on from.
 export function mainWeight(sets) {
   const counts = new Map();
-  for (const s of sets) counts.set(s.w ?? 0, (counts.get(s.w ?? 0) || 0) + 1);
-  let best = sets[0].w ?? 0;
+  const lastAt = new Map();
+  sets.forEach((s, i) => {
+    const w = s.w ?? 0;
+    counts.set(w, (counts.get(w) || 0) + 1);
+    lastAt.set(w, i);
+  });
+  let best = null;
   let n = 0;
-  for (const [w, c] of counts) if (c > n || (c === n && w > best)) (best = w), (n = c);
+  for (const [w, c] of counts) if (c > n || (c === n && lastAt.get(w) > lastAt.get(best))) (best = w), (n = c);
   return best;
 }
 
@@ -258,7 +326,7 @@ export function startGuess(exId, S, grid, u) {
 //   - Well past the top (3+ reps), a bigger step sized from what the set showed (Epley with the reps
 //     he had left), at most +10%, or +25% in his first two sessions on it while the weight is found.
 //   - A next step that is a big jump for a light weight (over 15%: 6 to 8 kg dumbbells): first 2
-//     reps past the top, so the new weight still lands near the range.
+//     reps past the top. The new weight often lands a little under the range at first.
 //   - The first set at the top two sessions running, the others within 2 reps of it: one step up.
 //     With three sets the last ones fall a rep or two from fatigue, so waiting for every set to
 //     reach the top can hold a lifter in place for weeks (his request of 2026-12-09: when it has
@@ -268,8 +336,14 @@ export function startGuess(exId, S, grid, u) {
 //     weight lands closer to the range. On light dumbbells one step can be 25-33%: 9 reps at 8 kg
 //     beats 24 at 6 kg, and dropping back only starts a loop. In the range, the weight never drops:
 //     the planned deload weeks take care of fatigue.
-//   - Deload weeks, ramps after a break and his first days back keep their own rules (rules.js).
+//   - After a break (rules.js): during the ramp, a share of the weights from before it; an exercise
+//     not done since a break (the later weeks of a restart) gets that break's first share once; the
+//     first session after a finished ramp of two to eight weeks goes back to the weights from before.
+//   - Deload weeks and his first days back keep their own rules (rules.js).
 //   - Assisted pull-ups run the other way: progress is less assistance.
+
+const amt = (n, uw) => (uw === "m" ? `${n} m` : uw === "sec" ? `${n} s` : `${n} ${n === 1 ? "rep" : "reps"}`);
+const oneMore = (uw) => (uw === "reps" ? "one more rep" : "a little more");
 
 const WHY = {
   guess: "First time. A light guess from your body weight: change it if it feels off, and the next set adjusts.",
@@ -277,27 +351,47 @@ const WHY = {
   deload: "Deload week: same weight, fewer reps, easy sets.",
   hold: "A few days off: same as last time.",
   ramp: (f) => `Back after a break: about ${Math.round(f * 100)}% of your weights from before it, building back up.`,
+  back: "The ramp after the break is done: back to your weights from before it.",
   top: "Top of the range: keep every rep clean.",
   unassisted: "No assistance and every set at the top: keep every rep clean.",
-  repeat: "Same weight as last time: one more rep on each set.",
-  afterJump: (lo) => `New weight since last time. Under ${lo} reps is normal at first: one more rep each time.`,
-  more: (need) => `Same weight. The next step up is a big jump, so first get ${need} reps on every set.`,
-  up: (hi) => `Every set reached ${hi} reps last time: one step up.`,
-  upFirst: (hi, assist) => `First set at ${hi} reps two sessions running: ${assist ? "less assistance" : "one step up"}.`,
-  upBig: (need) => `Every set reached ${need} reps last time: up to the next weight.`,
+  repeat: (uw) => `Same weight as last time: ${oneMore(uw)} on each set.`,
+  afterJump: (lo, uw) => `New weight since last time. Under ${amt(lo, uw)} is normal at first: ${oneMore(uw)} each time.`,
+  more: (need, uw) => `Same weight. The next step up is a big jump, so first get ${amt(need, uw)} on every set.`,
+  up: (hi, uw) => `Every set reached ${amt(hi, uw)} last time: one step up.`,
+  upFirst: (hi, uw, assist) => `First set at ${amt(hi, uw)} two sessions running: ${assist ? "less assistance" : "one step up"}.`,
+  upBig: (need, uw) => `Every set reached ${amt(need, uw)} last time: up to the next weight. Fewer reps at first is normal.`,
   lessAssist: (hi) => `Every set reached ${hi} reps last time: less assistance.`,
-  light: (r, d) => `${r} reps last time was light: up ${d}.`,
-  down: (lo) => `Two sessions under ${lo} reps: about 10% lighter, then build back up.`,
+  light: (r, uw) => `${amt(r, uw)} last time was light: a bigger step up.`,
+  down: (lo, uw) => `Two sessions under ${amt(lo, uw)}: about 10% lighter, then build back up.`,
 };
+
+const dayNum = (iso) => Math.round(Date.UTC(+iso.slice(0, 4), +iso.slice(5, 7) - 1, +iso.slice(8, 10)) / 864e5);
+const loadTiers = GAP_TIERS.filter((t) => t.load[0] < 1);
+
+// The hardest break in lifting with lighter loads after it (two weeks or more, rules.js) that
+// began on or after `sinceISO` and ended before today: its tier, or null.
+function breakSince(history, sinceISO, todayISO) {
+  const days = [...new Set((history || []).filter((r) => r && r.status === "done" && r.kind === "lift" && r.date < todayISO).map((r) => r.date))].sort();
+  let best = null;
+  for (let i = 1; i < days.length; i++) {
+    if (days[i] <= sinceISO) continue;
+    const g = dayNum(days[i]) - dayNum(days[i - 1]);
+    const tier = loadTiers.find((t) => g >= t.from && g <= t.to);
+    if (tier && (!best || GAP_TIERS.indexOf(tier) > GAP_TIERS.indexOf(best))) best = tier;
+  }
+  return best;
+}
 
 export function recommend(exId, history, rng, ctx) {
   const E = exInfo(exId);
   const S = ctx.settings;
   const u = unitOf(exId, S);
+  const uw = E.unit || "reps";
   const [lo, hi] = rng;
   const rir = Number.isFinite(ctx.rir) ? ctx.rir : 2;
   const mid = Math.round((lo + hi) / 2);
-  const weighted = WEIGHT_LOADS.has(E.load);
+  // Weighted: a load to choose. Back extensions too: holding a plate is how they progress.
+  const weighted = WEIGHT_LOADS.has(E.load) || ADDED_WEIGHT.has(exId);
   const grid = gridFor(exId, history, S, u);
   const step = grid.step;
   const assist = E.load === "assist";
@@ -321,29 +415,45 @@ export function recommend(exId, history, rng, ctx) {
     let v = snap(toU(wKg, u), grid, assist ? (toward === "near" ? "near" : "up") : toward === "near" ? "near" : "down");
     return assist ? Math.max(0, v) : Math.max(lightV, v);
   };
-
-  // Ramp after a break: a share of the weights from before it, on the effective load.
-  // An exercise first done during the ramp has no reference and progresses normally.
-  const ref = ctx.ramp && ctx.ramp.active ? past.find((p) => p.date <= ctx.ramp.lastBefore) : null;
-  if (ctx.ramp && ctx.ramp.active && ref) {
-    const tier = ctx.ramp.tier;
-    const refW = mainWeight(ref.sets);
-    const factor = tier.load[Math.min(ctx.ramp.step, tier.load.length - 1)];
-    if (factor < 1 && weighted && step) {
-      const v = onGrid(fromEffective(E, effective(E, refW, S) * factor, S));
-      return out({ w: fromU(v, u), reps: lo, basis: "ramp", factor, why: WHY.ramp(factor) });
-    }
-    if (tier.id === "short") return out({ w: Wn, reps: clamp(lastReps[0] || lo, lo, hi), basis: "hold", why: WHY.hold });
-  }
-  if (ctx.deload) return out({ w: Wn, reps: lo, basis: "deload", why: WHY.deload });
-  if (!weighted || !step) {
-    const allTop = lastReps.every((r) => r >= hi);
-    return out({ w: Wn, reps: allTop ? hi : Math.min(hi, (lastReps[0] || lo) + 1), perSet: lastReps.map((r) => Math.min(hi, r + 1)), basis: allTop ? "top" : "repeat", why: allTop ? WHY.top : WHY.repeat });
-  }
-
   const at = (p) => p.sets.filter((s) => sameW(s.w, W));
   const atW = at(last);
   const repsW = atW.map((s) => s.r || 0);
+
+  // ---- After a break: a share of the weights from before it, on the effective load ----
+  // During the ramp, the share for this session of it. An exercise not done since an earlier break
+  // (the later weeks of a restart, one skipped during the ramp): that break's first share, once.
+  // An exercise first done during the ramp has no reference and progresses normally.
+  const ramp = ctx.ramp && ctx.ramp.active ? ctx.ramp : null;
+  const ref = ramp ? past.find((p) => p.date <= ramp.lastBefore) : null;
+  const ev = breakSince(history, past[0].date, ctx.todayISO);
+  let factor = ref ? ramp.tier.load[Math.min(ramp.step, ramp.tier.load.length - 1)] : 1;
+  if (ev) factor = Math.min(factor, ev.load[0]);
+  if (factor < 1 && weighted && step) {
+    const refW = ref ? mainWeight(ref.sets) : W;
+    const v = onGrid(fromEffective(E, effective(E, refW, S) * factor, S));
+    return out({ w: fromU(v, u), reps: lo, basis: "ramp", factor, why: WHY.ramp(factor) });
+  }
+  if (ctx.deload) return out({ w: Wn, reps: lo, basis: "deload", why: WHY.deload });
+  if (ref && ramp.tier.id === "short") {
+    // Same as last time, set by set.
+    const per = repsW.map((r) => clamp(r, lo, hi));
+    return out({ w: Wn, reps: per[0] ?? lo, perSet: per, basis: "hold", why: WHY.hold });
+  }
+  // The first session after a finished ramp of two to eight weeks off: back to the weights and reps
+  // from before the break. Strength comes back quickly; the ramp's easy sets are not the measure.
+  if (!ramp && (last.rampTier === "break" || last.rampTier === "layoff") && weighted && step) {
+    const pre = normal.find((p) => !p.ramp && p.date < last.date);
+    const Wp = pre ? mainWeight(pre.sets) : null;
+    if (pre && effective(E, Wp, S) > effective(E, W, S) + EPS) {
+      const per = pre.sets.filter((s) => sameW(s.w, Wp)).map((s) => clamp(s.r || lo, lo, hi));
+      return out({ w: fromU(snap(toU(Wp, u), grid, "near"), u), reps: per[0], perSet: per, basis: "back", from: W, why: WHY.back });
+    }
+  }
+  if (!weighted || !step) {
+    const allTop = lastReps.every((r) => r >= hi);
+    return out({ w: Wn, reps: allTop ? hi : Math.min(hi, (lastReps[0] || lo) + 1), perSet: lastReps.map((r) => Math.min(hi, r + 1)), basis: allTop ? "top" : "repeat", why: allTop ? WHY.top : WHY.repeat(uw) });
+  }
+
   const minR = Math.min(...repsW);
   const effW = effective(E, W, S);
   const harder = (k) => (assist ? Math.max(0, v0 - k * step) : v0 + k * step);
@@ -355,7 +465,11 @@ export function recommend(exId, history, rng, ctx) {
   const jump = canHarder && effW > 0 ? Math.abs(effV(harder(1)) - effW) / effW : 0;
   const big = jump > P.bigJump;
   const need = hi + (big ? P.bigJumpExtra : 0);
-  const predicted = (v) => clamp(Math.round(repsAt(cap, effV(v), rir)), lo, hi);
+  // The reps expected at a weight, from what the last sets showed. The target shown is at least the
+  // bottom of the range (a lower number anchors him low); the estimate itself goes with it (est), so
+  // the next-set check does not call a planned step too heavy when it lands where it was expected.
+  const estAt = (v) => Math.round(repsAt(cap, effV(v), rir) * 10) / 10;
+  const predicted = (v) => clamp(Math.round(estAt(v)), lo, hi);
 
   // Every set at the top (2 past it before a big jump): up.
   if (minR >= hi && !canHarder) return out({ w: Wn, reps: hi, basis: "top", why: WHY.unassisted });
@@ -365,12 +479,12 @@ export function recommend(exId, history, rng, ctx) {
     if (way) {
       const capF = steady.length <= 2 ? P.calibrationCap : P.bigStepCap;
       const target = Math.min(loadFor(cap, mid, rir), effW * capF);
-      while (k < 40 && (!assist || v0 - (k + 1) * step >= -EPS) && effV(harder(k + 1)) <= target + EPS) k++;
+      while (k < 40 && (!assist || v0 - (k + 1) * step >= -EPS) && effV(harder(k + 1)) <= target + 0.01) k++;
     }
     const v = harder(k);
     const w2 = fromU(v, u);
-    const why = way && k > 1 ? WHY.light(minR, withU(Math.abs(w2 - W), u)) : assist ? WHY.lessAssist(hi) : big ? WHY.upBig(need) : WHY.up(hi);
-    return out({ w: w2, reps: predicted(v), basis: "up", from: W, why });
+    const why = way && k > 1 ? WHY.light(minR, uw) : assist ? WHY.lessAssist(hi) : big ? WHY.upBig(need, uw) : WHY.up(hi, uw);
+    return out({ w: w2, reps: predicted(v), est: estAt(v), basis: "up", from: W, why });
   }
 
   const [n0, n1] = steady;
@@ -384,7 +498,7 @@ export function recommend(exId, history, rng, ctx) {
     const n = common(n0, n1);
     if (total(n0, n) >= total(n1, n)) {
       const v = harder(1);
-      return out({ w: fromU(v, u), reps: predicted(v), basis: "up", from: W, why: WHY.upFirst(hi, assist) });
+      return out({ w: fromU(v, u), reps: predicted(v), est: estAt(v), basis: "up", from: W, why: WHY.upFirst(hi, uw, assist) });
     }
   }
 
@@ -400,7 +514,7 @@ export function recommend(exId, history, rng, ctx) {
     if (total(n0, n) <= total(n1, n)) {
       const v = lighter();
       const closer = gap(repsAt(cap, effV(v), rir), lo, hi) < gap(Math.max(...repsW), lo, hi);
-      if (Math.abs(v - v0) > EPS && closer) return out({ w: fromU(v, u), reps: predicted(v), basis: "down", from: W, why: WHY.down(lo) });
+      if (Math.abs(v - v0) > EPS && closer) return out({ w: fromU(v, u), reps: predicted(v), est: estAt(v), basis: "down", from: W, why: WHY.down(lo, uw) });
     }
   }
 
@@ -409,16 +523,18 @@ export function recommend(exId, history, rng, ctx) {
   const afterJump = prev && effective(E, mainWeight(prev.sets), S) < effW - EPS;
   const per = repsW.map((r) => Math.max(1, Math.min(need, r + 1)));
   const more = minR >= hi;
-  return out({ w: Wn, reps: per[0], perSet: per, basis: more ? "more" : "repeat", why: more ? WHY.more(need) : afterJump && minR < lo ? WHY.afterJump(lo) : WHY.repeat });
+  return out({ w: Wn, reps: per[0], perSet: per, basis: more ? "more" : "repeat", why: more ? WHY.more(need, uw) : afterJump && minR < lo ? WHY.afterJump(lo, uw) : WHY.repeat(uw) });
 }
 
 // ---------- The next set, today ----------
 // A working set far outside the range moves the rest of that exercise's sets now, not next session
 // (rep-based autoregulation, which ranked first for strength in Huang 2025). Up: 3+ reps past the
-// top (a fifth of the top on long ranges), not in a deload or a ramp. Down: 2+ reps under the
-// bottom. The new weight is sized for the middle of the range from what the set showed, rounded
-// toward easier, at least one step, at most +25% at once, and only if it lands closer to the range
-// than the set did (one step on light dumbbells can overshoot the other way).
+// top (a fifth of the top on long ranges), not in a deload or a ramp, and only to a weight that still
+// lands in the range. Down: 2+ reps under the bottom, and 3+ under what was expected for that set at
+// that weight (ctx.expect: the recommendation's own estimate, or the target): a step up can land
+// under the range on purpose, and it gets its sessions before it is judged. The new weight is sized for the middle of the range from what the set showed,
+// rounded toward easier, at least one step, at most +25% at once, and only if it lands closer to the
+// range than the set did (one step on light dumbbells can overshoot the other way).
 
 export function adjustNext(exId, set, ctx) {
   const E = exInfo(exId);
@@ -430,9 +546,10 @@ export function adjustNext(exId, set, ctx) {
   const [lo, hi] = ctx.range;
   const rir = Number.isFinite(ctx.rir) ? ctx.rir : 2;
   const assist = E.load === "assist";
+  const planned = Number.isFinite(ctx.expect) ? ctx.expect : Infinity;
   let dir = null;
   if (set.r >= hi + Math.max(P.wayOver, Math.round(hi * 0.2)) && !ctx.deload && !ctx.ramp) dir = "up";
-  else if (set.r <= lo - Math.max(2, Math.round(lo * 0.2))) dir = "down";
+  else if (set.r <= lo - Math.max(2, Math.round(lo * 0.2)) && set.r <= planned - 3) dir = "down";
   if (!dir) return null;
   const effW = effective(E, set.w, S);
   if (!(effW > 0)) return null;
@@ -442,16 +559,34 @@ export function adjustNext(exId, set, ctx) {
   const lightV = lightest(E, grid, u);
   let target = loadFor(cap, mid, rir);
   if (dir === "up") target = Math.min(target, effW * P.calibrationCap);
-  let v = snap(toU(fromEffective(E, target, S), u), grid, assist ? "up" : "down");
-  if (dir === "up") v = assist ? Math.min(v, v0 - grid.step) : Math.max(v, v0 + grid.step);
-  else v = assist ? Math.max(v, v0 + grid.step) : Math.min(v, v0 - grid.step);
-  v = assist ? Math.max(0, v) : Math.max(lightV, v);
-  if (Math.abs(v - v0) < EPS) return null; // nowhere to go: already the lightest, or no assistance left
+  const tU = toU(fromEffective(E, target, S), u);
+  const fix = (v) => {
+    if (dir === "up") v = assist ? Math.min(v, v0 - grid.step) : Math.max(v, v0 + grid.step);
+    else v = assist ? Math.max(v, v0 + grid.step) : Math.min(v, v0 - grid.step);
+    return assist ? Math.max(0, v) : Math.max(lightV, v);
+  };
+  const estOf = (v) => repsAt(cap, effective(E, fromU(v, u), S), rir);
+  // Up: the weight under the target, toward easier. Down: whichever weight either side of the target
+  // lands nearer the range (on light dumbbells the one under it can overshoot), the easier on a tie.
+  const easierFirst = (a, b) => (assist ? b - a : a - b);
+  const opts = (dir === "up" ? [snap(tU, grid, assist ? "up" : "down")] : [snap(tU, grid, "down"), snap(tU, grid, "up")])
+    .map(fix)
+    .filter((v) => Math.abs(v - v0) >= EPS) // nowhere to go: already the lightest, or no assistance left
+    .sort((a, b) => gap(estOf(a), lo, hi) - gap(estOf(b), lo, hi) || easierFirst(a, b));
+  if (!opts.length) return null;
+  const v = opts[0];
   const w = fromU(v, u);
-  const est = repsAt(cap, effective(E, w, S), rir);
+  const est = estOf(v);
+  // Up only to a weight that still lands in the range: one step too far bounces straight back.
+  if (dir === "up" && est < lo) return null;
   if (gap(est, lo, hi) >= gap(set.r, lo, hi)) return null;
   const reps = clamp(Math.round(est), 1, hi);
-  const what = assist ? `${withU(w, u)} assist` : withU(w, u);
-  const why = `${set.r} reps was too ${dir === "up" ? "light" : "heavy"} for ${range(ctx.range)} reps. Next set: ${what}.`;
-  return { w, reps, dir, why };
+  return { w, reps, dir, why: adjustWhy(dir, set.r, ctx.range, assist) };
+}
+
+// The line under the next set after an adjustment. No weight in it: the screen shows the new
+// weight right above, in whatever unit is on at the time.
+export function adjustWhy(dir, r, rng, assist) {
+  const then = dir === "up" ? (assist ? "less assistance" : "heavier") : assist ? "more assistance" : "lighter";
+  return `${amt(r, "reps")} was too ${dir === "up" ? "light" : "heavy"} for ${range(rng)} reps, so the next set is ${assist ? `with ${then}` : then}.`;
 }

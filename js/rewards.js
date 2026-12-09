@@ -3,6 +3,15 @@
 
 import { dn, isoOf, mondayOf, isDone, workingSets, lifts } from "./engine.js";
 import { WEEK_TARGETS } from "./program.js";
+import { EXERCISES } from "./exercises.js";
+
+// Weight moved in a set: weight × reps. Not for assisted moves (the number is the help, not the
+// load) or timed and distance work (seconds and metres are not reps).
+function setVolume(s) {
+  const e = EXERCISES[s.ex];
+  if (!e || e.load === "assist" || (e.unit && e.unit !== "reps")) return 0;
+  return (s.w || 0) * (s.r || 0);
+}
 
 export const XP = {
   set: 10,
@@ -118,7 +127,7 @@ export function stats(history, todayISO) {
   const L = done.filter((r) => r.kind === "lift" && !r.unlogged);
   const sets = L.flatMap(workingSets).concat(done.filter((r) => r.kind === "travel").flatMap(workingSets));
   const prs = done.reduce((n, r) => n + ((r.prs && r.prs.length) || 0), 0);
-  const volume = L.flatMap(workingSets).reduce((v, s) => v + (s.w || 0) * (s.r || 0), 0);
+  const volume = L.flatMap(workingSets).reduce((v, s) => v + setVolume(s), 0);
   const intervals = done.filter((r) => r.kind === "cardio" && r.mode === "intervals").length;
   const mobility = done.filter((r) => r.kind === "mobility").length;
   const checks = done.filter((r) => r.kind === "check").length;

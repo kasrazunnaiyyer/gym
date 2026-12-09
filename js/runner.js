@@ -39,11 +39,14 @@ function slotsFor(plan) {
       return;
     }
     const max = Math.max(...b.items.map((it) => it.sets));
+    // Each set keeps the unit its weight was planned in, so a set reopened after a switch of unit
+    // is saved as it was lifted.
+    const slot = (it, ii, k) => ({ b: bi, i: ii, k, ex: it.ex, w: it.targets[k].w, r: it.targets[k].r, done: false, ...(it.suggestion && it.suggestion.u === "lb" && hasWeight(it.ex) ? { u: "lb" } : {}) });
     if (b.type === "pair") {
-      for (let k = 0; k < max; k++) b.items.forEach((it, ii) => k < it.sets && slots.push({ b: bi, i: ii, k, ex: it.ex, w: it.targets[k].w, r: it.targets[k].r, done: false }));
+      for (let k = 0; k < max; k++) b.items.forEach((it, ii) => k < it.sets && slots.push(slot(it, ii, k)));
     } else {
       const it = b.items[0];
-      for (let k = 0; k < it.sets; k++) slots.push({ b: bi, i: 0, k, ex: it.ex, w: it.targets[k].w, r: it.targets[k].r, done: false });
+      for (let k = 0; k < it.sets; k++) slots.push(slot(it, 0, k));
     }
   });
   return slots;
@@ -255,6 +258,21 @@ export function fmtSet(exId, w, r, u) {
   return `${wTxt} × ${rTxt || r}`;
 }
 const nrow = (k, v, sub, today) => `<div class="nrow${today ? " today" : ""}"><span>${esc(k)}</span><b>${esc(v)}</b><i>${esc(sub || "")}</i></div>`;
+const sameW = (a, b) => Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.01;
+// A done set as a chip: in the unit it was lifted in, marked when that is not the one in use now.
+function chipW(s) {
+  const su = s.u === "lb" ? "lb" : "kg";
+  return `${L.num(s.w, su)}${su !== uOf(s.ex) ? su : ""}×`;
+}
+
+// The item a set belongs to. A set done before a swap and reopened after it shows its own exercise:
+// its name, picture and numbers, not the swapped-in one's plan.
+function itemFor(rec, s) {
+  const it = rec.plan.blocks[s.b].items[s.i];
+  if (s.ex === it.ex) return it;
+  const E1 = exInfo(s.ex);
+  return { ...it, ex: s.ex, name: E1.name, short: E1.short, unit: E1.unit, load: E1.load, perSide: E1.perSide, swapped: false, targets: null, suggestion: {}, warm: [], note: "", own: true };
+}
 
 function numbersBlock(rec, it, s, { why = true } = {}) {
   const exId = s.ex;
@@ -284,7 +302,7 @@ function numbersBlock(rec, it, s, { why = true } = {}) {
     else if (E1.load === "assist") delta = `${trimNum(Math.abs(d))} ${u} ${d < 0 ? "less" : "more"} help`;
     else delta = `${d > 0 ? "+" : "−"}${trimNum(Math.abs(d))} ${u}`;
   }
-  const adj = (rec.ui.adj || {})[`${s.b}-${s.i}`];
+  const adj = it.own ? null : (rec.ui.adj || {})[`${s.b}-${s.i}`];
   if (!last && WEIGHT_LOADS.has(E1.load)) delta = adj && s.k > 0 ? "adjusted" : s.k === 0 && sug.guess ? "a guess" : "";
   rows.push(nrow("Today", fmtSet(exId, tg.w, tg.r, u), delta, true));
   let line = "";
@@ -292,7 +310,7 @@ function numbersBlock(rec, it, s, { why = true } = {}) {
   else if (why && s.k === 0 && sug.why) {
     line =
       sug.basis === "new" && sug.guess
-        ? `<p class="why">First time: a light guess from your body weight, <button class="linkish" data-act="bodyweight">${esc(S1.unit === "lb" ? `${Math.round((S1.bodyweight / L.LB) * 2) / 2} lb` : `${Math.round(S1.bodyweight * 10) / 10} kg`)}</button>. Change it if it feels off; the next set adjusts.</p>`
+        ? `<p class="why">First time: a light guess from your body weight, <button class="linkish" data-act="bodyweight">${esc(`${L.bwNum(S1.bodyweight, S1.unit)} ${S1.unit}`)}</button>. Change it if it feels off; the next set adjusts.</p>`
         : `<p class="why">${esc(sug.why)}</p>`;
   }
   return `<div class="nums">${rows.join("")}</div>${line}`;
@@ -315,7 +333,7 @@ function setTrail(rec, bi, ii, cur) {
   return `<div class="trail">${list
     .map(([s, i]) =>
       s.done
-        ? `<button class="tchip done${rec.prs.some((p) => p.slot === i) ? " pr" : ""}" data-act="redo" data-idx="${i}" aria-label="Change set ${s.k + 1}">${hasWeight(s.ex) && rec.plan.blocks[bi].type !== "circuit" && s.w !== null && s.w !== undefined ? `${L.num(s.w, uOf(s.ex))}×` : ""}${s.r}</button>`
+        ? `<button class="tchip done${rec.prs.some((p) => p.slot === i) ? " pr" : ""}" data-act="redo" data-idx="${i}" aria-label="Change set ${s.k + 1}">${hasWeight(s.ex) && rec.plan.blocks[bi].type !== "circuit" && s.w !== null && s.w !== undefined ? chipW(s) : ""}${s.r}</button>`
         : `<span class="tchip${i === cur ? " now" : ""}">${s.k + 1}</span>`,
     )
     .join("")}</div>`;
@@ -325,7 +343,7 @@ function setStep(rec, st) {
   const p = rec.plan;
   const b = p.blocks[st.b];
   const s = rec.sets[st.idx];
-  const it = b.items[s.i];
+  const it = itemFor(rec, s);
   const E1 = exInfo(s.ex);
   const circuit = b.type === "circuit";
   const wt = hasWeight(s.ex) && !circuit;
@@ -437,7 +455,7 @@ function nextCard(rec) {
   const b = rec.plan.blocks[st.b];
   if (st.t === "opt") return `<div class="card nextcard">${thumb(b.items[0].ex, b.items[0].base)}<div><div class="eyebrow">Next, if time</div><b>${esc(b.items.map((x) => x.short || x.name).join(" + "))}</b></div></div>`;
   const s = rec.sets[st.idx];
-  const it = b.items[s.i];
+  const it = itemFor(rec, s);
   const li = lastDoneSet(rec);
   const same = li >= 0 && rec.sets[li].b === st.b && rec.sets[li].i === s.i;
   const total = rec.sets.filter((x) => x.b === st.b && x.i === s.i).length;
@@ -448,7 +466,7 @@ function nextCard(rec) {
       : b.type === "circuit"
         ? `Round ${s.k + 1} of ${b.rounds} · ${esc(it.repsText)}`
         : `Set ${s.k + 1} of ${total} · ${esc(fmtSet(s.ex, s.w, s.r ?? "", u))}`;
-  const adj = (rec.ui.adj || {})[`${s.b}-${s.i}`];
+  const adj = it.own ? null : (rec.ui.adj || {})[`${s.b}-${s.i}`];
   if (same) return `<div class="card nextcard">${thumb(it.ex, it.base)}<div><div class="eyebrow">Next</div><b>${what}</b>${adj && st.t === "set" ? `<p class="why adj" style="margin:4px 0 0">${esc(adj.why)}</p>` : ""}</div></div>`;
   const src = imgSrc(it.ex, it.base);
   const nums = b.type === "circuit" ? `<div class="ex-meta"><span>${what}</span></div>` : `${numbersBlock(rec, it, s)}${st.t === "wset" ? `<div class="muted small">First a lighter set: ${L.num(it.warm[st.k].w, u)} ${u} × ${it.warm[st.k].r}.</div>` : ""}`;
@@ -476,7 +494,7 @@ function overviewSheet(rec) {
     const name = esc(b.items.map((x) => x.short || x.name).join(" + "));
     const pic = thumb(b.items[0].ex, b.items[0].base);
     if (d === all.length) {
-      const chips = all.map(([s, i]) => `<button class="tchip done" data-redo="${i}" aria-label="Change this set">${hasWeight(s.ex) && b.type !== "circuit" && s.w !== null && s.w !== undefined ? `${L.num(s.w, uOf(s.ex))}×` : ""}${s.r}</button>`).join("");
+      const chips = all.map(([s, i]) => `<button class="tchip done" data-redo="${i}" aria-label="Change this set">${hasWeight(s.ex) && b.type !== "circuit" && s.w !== null && s.w !== undefined ? chipW(s) : ""}${s.r}</button>`).join("");
       rows.push(`<div class="option ovrow done">${pic}<div><b>${name}</b><span>Done · tap a set to change it</span><div class="trail" style="justify-content:flex-start;margin-top:6px">${chips}</div></div></div>`);
       return;
     }
@@ -532,7 +550,26 @@ function undoSet(rec, idx) {
   const s = rec.sets[idx];
   s.done = false;
   delete s.t;
-  rec.prs = rec.prs.filter((p) => p.slot !== idx);
+  s.reopened = true;
+  // A change this set made to the sets after it (a set far off the range) is taken back with it.
+  const key = `${s.b}-${s.i}`;
+  const adj = (rec.ui.adj || {})[key];
+  if (adj && adj.src === idx) {
+    const it = rec.plan.blocks[s.b].items[s.i];
+    for (const p of adj.prev || []) {
+      const o = rec.sets[p.i];
+      if (!o || o.done) continue;
+      o.w = p.w;
+      o.r = p.r;
+      o.editedW = p.editedW;
+      delete o.w0;
+      if (p.u) o.u = p.u;
+      else delete o.u;
+      if (it.targets && p.tg) it.targets[o.k] = p.tg;
+    }
+    delete rec.ui.adj[key];
+  }
+  rebuildPR(rec, s.ex);
   rec.ui.block = s.b;
   rec.ui.restUntil = 0;
   lastToggle = Date.now();
@@ -564,6 +601,7 @@ export function onInput(e) {
     if (u === "lb") s.u = "lb";
     else delete s.u;
     s.editedW = true;
+    delete s.w0;
   } else s.r = v === null ? null : Math.round(v);
   saveSoon(rec);
 }
@@ -590,6 +628,7 @@ export async function onAct(act, el) {
         if (u === "lb") s.u = "lb";
         else delete s.u;
         s.editedW = true;
+        delete s.w0;
       } else s.r = Math.max(0, (Number(s.r) || 0) + d);
       FX.SFX.tap();
       saveSoon(rec);
@@ -733,6 +772,26 @@ export async function onAct(act, el) {
   return false;
 }
 
+// The records of one exercise this session, worked out again from its sets in the order they were
+// done: each set is judged only against the ones before it. One entry per exercise, the highest kind.
+function rebuildPR(rec, exId) {
+  const had = rec.prs.find((p) => p.ex === exId) || null;
+  rec.prs = rec.prs.filter((p) => p.ex !== exId);
+  const before = C.db.records.filter((r) => r.id !== rec.id);
+  const list = rec.sets
+    .map((s, i) => [s, i])
+    .filter(([s]) => s.done && !s.warm && s.ex === exId && rec.plan.blocks[s.b].type !== "circuit")
+    .sort((a, b) => String(a[0].t || "").localeCompare(String(b[0].t || "")) || a[1] - b[1]);
+  let best = null;
+  list.forEach(([s, i], k) => {
+    const it = rec.plan.blocks[s.b].items[s.i];
+    const hit = E.checkPR(exId, s, before, list.slice(0, k).map(([x]) => x), { todayISO: rec.date, settings: C.settings(), range: it.reps });
+    if (hit && (!best || E.prRank(hit.type) >= E.prRank(best.type))) best = { ex: exId, slot: i, type: hit.type, text: hit.text };
+  });
+  if (best) rec.prs.push(best);
+  return { had, best };
+}
+
 function toggleSet(rec, idx, el) {
   const s = rec.sets[idx];
   if (!s) return true;
@@ -740,15 +799,24 @@ function toggleSet(rec, idx, el) {
     undoSet(rec, idx);
     return true;
   }
+  const u0 = uOf(s.ex);
   const row = document.querySelector(`[data-row="${idx}"]`);
+  let typed = false;
   if (row) {
     const wi = row.querySelector('[data-in="w"]');
     const ri = row.querySelector('[data-in="r"]');
-    if (wi) s.w = wi.value === "" ? null : L.fromU(Number(wi.value.replace(",", ".")), uOf(s.ex));
+    // The weight box is read only if it differs from what it showed: a set reopened after a switch of
+    // unit shows its weight converted (20 kg as 44 lb) and must be saved as lifted, not as 44 lb.
+    if (wi && wi.value.trim() !== L.num(s.w, u0)) {
+      s.w = wi.value.trim() === "" ? null : L.fromU(Number(wi.value.replace(",", ".")), u0);
+      typed = true;
+    }
     if (ri) s.r = ri.value === "" ? null : Math.round(Number(ri.value));
   }
-  if (hasWeight(s.ex) && uOf(s.ex) === "lb") s.u = "lb";
-  else delete s.u;
+  if (typed || !s.reopened) {
+    if (hasWeight(s.ex) && u0 === "lb" && s.w !== null) s.u = "lb";
+    else delete s.u;
+  }
   const E1 = exInfo(s.ex);
   const circuit = rec.plan.blocks[s.b].type === "circuit";
   if (!s.r || s.r <= 0) {
@@ -763,45 +831,50 @@ function toggleSet(rec, idx, el) {
   lastToggle = Date.now();
   s.done = true;
   s.t = S.nowISO();
+  delete s.reopened;
   const b = rec.plan.blocks[s.b];
   const it = b.items[s.i];
-  // The weight carries to the next sets of the same exercise unless he changed them himself.
-  if (!circuit && hasWeight(s.ex))
+  // The weight carries to the next sets of the same exercise unless he changed them himself. A set
+  // lifted in the other unit (reopened after a switch) carries the nearest weight in the unit now.
+  if (!circuit && hasWeight(s.ex)) {
+    const su = s.u === "lb" ? "lb" : "kg";
+    const carry = su === u0 || s.w === null ? s.w : L.fromU(L.snap(L.toU(s.w, u0), L.gridFor(s.ex, C.db.records, SD(), u0), "near"), u0);
     for (const o of rec.sets)
       if (o !== s && !o.done && o.ex === s.ex && !o.editedW) {
-        o.w = s.w;
-        if (s.u) o.u = s.u;
+        o.w = carry;
+        delete o.w0;
+        if (u0 === "lb" && carry !== null) o.u = "lb";
         else delete o.u;
       }
-  // A set far outside the range moves the rest of this exercise's sets now, not next session.
-  const toDo = rec.sets.filter((o) => !o.done && o.b === s.b && o.i === s.i);
-  const adj = circuit || !toDo.length ? null : E.adjustNext(s.ex, s, { range: it.reps, rir: rec.plan.rir, settings: SD(), history: C.db.records, deload: rec.deload, ramp: !!rec.ramp });
+  }
+  // A set far outside the range moves the rest of this exercise's sets now, not next session. What
+  // was expected at this weight: the recommendation's own estimate, or this set's target.
+  const toDo = rec.sets.filter((o) => !o.done && o.b === s.b && o.i === s.i && o.ex === s.ex);
+  const sug = it.ex === s.ex ? it.suggestion || {} : {};
+  const tg0 = it.ex === s.ex && it.targets ? it.targets[s.k] : null;
+  const expect = Number.isFinite(sug.est) && sameW(sug.w, s.w) ? sug.est : tg0 && sameW(tg0.w, s.w) ? tg0.r : undefined;
+  const prev = toDo.map((o) => ({ i: rec.sets.indexOf(o), w: o.w, r: o.r, u: o.u, editedW: o.editedW, tg: it.targets && it.targets[o.k] ? { ...it.targets[o.k] } : null }));
+  const adj = circuit || !toDo.length ? null : E.adjustNext(s.ex, s, { range: it.reps, rir: rec.plan.rir, settings: SD(), history: C.db.records, deload: rec.deload, ramp: !!rec.ramp, expect });
   if (adj) {
     for (const o of toDo) {
       o.w = adj.w;
       o.r = adj.reps;
       o.editedW = false;
-      if (uOf(s.ex) === "lb") o.u = "lb";
+      delete o.w0;
+      if (u0 === "lb") o.u = "lb";
       else delete o.u;
     }
-    rec.ui.adj = { ...(rec.ui.adj || {}), [`${s.b}-${s.i}`]: { why: adj.why, dir: adj.dir } };
+    // Kept with what it changed, so undoing this set takes it back.
+    rec.ui.adj = { ...(rec.ui.adj || {}), [`${s.b}-${s.i}`]: { why: adj.why, dir: adj.dir, src: idx, prev } };
   }
   // Today's numbers for the sets still to do follow what he is really lifting.
-  if (!circuit && it.targets) for (const o of toDo) if (it.targets[o.k]) it.targets[o.k] = { w: o.w, r: o.r };
+  if (!circuit && it.targets && it.ex === s.ex) for (const o of toDo) if (it.targets[o.k]) it.targets[o.k] = { w: o.w, r: o.r };
 
-  const before = C.db.records.filter((r) => r.id !== rec.id);
-  const sessionSets = rec.sets.filter((x) => x.done && x !== s);
-  const prHit = circuit ? null : E.checkPR(s.ex, s, before, sessionSets, { todayISO: rec.date, settings: C.settings(), range: it.reps });
-  // One celebration per exercise per session, at the highest kind of record: no chasing.
-  let celebrate = false;
-  if (prHit) {
-    const had = rec.prs.find((p) => p.ex === s.ex);
-    if (!had || E.prRank(prHit.type) >= E.prRank(had.type)) {
-      celebrate = !had || E.prRank(prHit.type) > E.prRank(had.type);
-      rec.prs = rec.prs.filter((p) => p.ex !== s.ex);
-      rec.prs.push({ ex: s.ex, slot: idx, type: prHit.type, text: prHit.text });
-    }
-  }
+  // Records: worked out again for this exercise in the order the sets were done. One celebration
+  // per exercise per session, for its first record: no chasing.
+  const pr = circuit ? null : rebuildPR(rec, s.ex);
+  const celebrate = !!(pr && pr.best && pr.best.slot === idx && !pr.had);
+  const prHit = celebrate ? pr.best : null;
   const complete = blockComplete(rec, s.b);
   const doneCount = rec.sets.filter((x) => x.done).length;
 
@@ -885,8 +958,14 @@ function applySwap(rec, bi, ii, id) {
   Object.assign(it, { ex: id, name: E1.name, short: E1.short, unit: E1.unit, load: E1.load, perSide: E1.perSide, swapped: id !== it.base, suggestion: sug, warm: [] });
   it.targets = Array.from({ length: it.sets }, (_, k) => ({ w: sug.w, r: sug.perSet && sug.perSet[k] !== undefined ? sug.perSet[k] : sug.reps }));
   rec.sets.forEach((s) => {
-    if (s.b === bi && s.i === ii && !s.done) Object.assign(s, { ex: id, w: sug.w, r: it.targets[s.k] ? it.targets[s.k].r : sug.reps, editedW: false });
+    if (s.b === bi && s.i === ii && !s.done) {
+      Object.assign(s, { ex: id, w: sug.w, r: it.targets[s.k] ? it.targets[s.k].r : sug.reps, editedW: false });
+      if (sug.u === "lb" && hasWeight(id)) s.u = "lb";
+      else delete s.u;
+    }
   });
+  // The line about the old exercise's last set does not apply to the new one.
+  if (rec.ui.adj) delete rec.ui.adj[`${bi}-${ii}`];
   S.upsert(C.db, rec);
 }
 
@@ -928,28 +1007,49 @@ export function setUnit(exId, u, rec = active()) {
 }
 
 // The sets still to do in a session, moved to the nearest weight on each exercise's grid in its
-// current unit (after a change of unit). One exercise, or all of them.
+// current unit (after a change of unit). One exercise, or all of them. Each weight keeps the value it
+// had before the first switch (w0) and every move starts from it, so kg to lb and back lands where it
+// began. A weight he types or changes drops its w0 and starts again from there.
 export function snapSession(rec = active(), only = null) {
   if (!rec || !rec.plan) return;
   const S1 = SD();
   const ids = new Set(rec.sets.map((s) => s.ex).filter((id) => hasWeight(id) && (!only || id === only)));
+  const empty = (w) => w === null || w === undefined || w === "";
   for (const exId of ids) {
     const u = L.unitOf(exId, S1);
     const grid = L.gridFor(exId, C.db.records, S1, u);
-    const move = (w) => (w === null || w === undefined || w === "" ? w : L.fromU(L.snap(L.toU(w, u), grid, "near"), u));
-    for (const s of rec.sets)
-      if (!s.done && s.ex === exId) {
-        s.w = move(s.w);
-        if (u === "lb") s.u = "lb";
-        else delete s.u;
-      }
+    const move = (o) => {
+      if (!o || empty(o.w)) return;
+      if (o.w0 === undefined) o.w0 = o.w;
+      o.w = L.fromU(L.snap(L.toU(o.w0, u), grid, "near"), u);
+    };
+    // A set reopened to change it keeps the weight it was lifted at.
+    const todo = rec.sets.filter((s) => !s.done && !s.reopened && s.ex === exId);
+    // A set he has not touched, still on its target's weight, follows the target.
+    const tgOf = (s) => {
+      const it = rec.plan.blocks[s.b].items[s.i];
+      return it.ex === exId && it.targets ? it.targets[s.k] || null : null;
+    };
+    const follow = new Map(todo.map((s) => [s, !s.editedW && tgOf(s) && sameW(s.w, tgOf(s).w) ? tgOf(s) : null]));
     for (const b of rec.plan.blocks)
       for (const it of b.items)
         if (it.ex === exId) {
-          (it.targets || []).forEach((tg) => (tg.w = move(tg.w)));
-          (it.warm || []).forEach((x) => (x.w = move(x.w)));
-          if (it.suggestion) it.suggestion = { ...it.suggestion, w: move(it.suggestion.w), u };
+          (it.targets || []).forEach(move);
+          (it.warm || []).forEach(move);
+          if (it.suggestion) {
+            it.suggestion = { ...it.suggestion, u };
+            move(it.suggestion);
+          }
         }
+    for (const s of todo) {
+      const tg = follow.get(s);
+      if (tg) {
+        s.w = tg.w;
+        delete s.w0;
+      } else move(s);
+      if (u === "lb" && !empty(s.w)) s.u = "lb";
+      else delete s.u;
+    }
   }
   S.upsert(C.db, rec);
 }
@@ -962,8 +1062,14 @@ function refreshGuesses(rec) {
       if (!it.suggestion || it.suggestion.basis !== "new" || rec.sets.some((s) => s.b === bi && s.i === ii && s.done)) return;
       const sug = E.suggestLoad(it.ex, C.db.records, it.reps, { todayISO: rec.date, settings: C.settings(), rir: rec.plan.rir });
       it.suggestion = sug;
-      it.targets = (it.targets || []).map((tg, k) => ({ ...tg, w: sug.w }));
-      for (const s of rec.sets) if (s.b === bi && s.i === ii && !s.done && !s.editedW) s.w = sug.w;
+      it.targets = (it.targets || []).map((tg) => ({ w: sug.w, r: tg.r }));
+      for (const s of rec.sets)
+        if (s.b === bi && s.i === ii && !s.done && !s.editedW) {
+          s.w = sug.w;
+          delete s.w0;
+          if (sug.u === "lb" && hasWeight(it.ex)) s.u = "lb";
+          else delete s.u;
+        }
     });
   S.upsert(C.db, rec);
 }
