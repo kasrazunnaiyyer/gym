@@ -243,6 +243,7 @@ export function mainWeight(sets, { ref = null, rng = null } = {}) {
   const counts = new Map();
   const lastAt = new Map();
   const offAt = new Set();
+  const underAt = new Set(); // a set far under the range at this weight
   // A set far off the range: what makes the app move the next sets today (adjustNext's thresholds).
   const farOff = (r) => !!rng && (r >= rng[1] + Math.max(P.wayOver, Math.round(rng[1] * 0.2)) || r <= rng[0] - Math.max(2, Math.round(rng[0] * 0.2)));
   sets.forEach((s, i) => {
@@ -250,12 +251,16 @@ export function mainWeight(sets, { ref = null, rng = null } = {}) {
     counts.set(w, (counts.get(w) || 0) + 1);
     lastAt.set(w, i);
     if (farOff(s.r || 0)) offAt.add(w);
+    if (rng && (s.r || 0) <= rng[0] - Math.max(2, Math.round(rng[0] * 0.2))) underAt.add(w);
   });
   const close = (a, b) => Math.min(a, b) >= 0.6 * Math.max(a, b);
   const ratio = (a, b) => (Math.max(a, b) > 0 ? Math.min(a, b) / Math.max(a, b) : 1);
   const farWins = (w, b) => {
     const [early, late] = lastAt.get(w) < lastAt.get(b) ? [w, b] : [b, w];
     if (offAt.has(early) && !offAt.has(late)) return w === late;
+    // He went up himself (a first guess is light on purpose): the weight he went on with, unless the
+    // jump is typo-sized (5x or more) or that set fell far under the range.
+    if (late > early && late < 5 * early && !underAt.has(late)) return w === late;
     if (isNum(ref) && Math.abs(ratio(w, ref) - ratio(b, ref)) > 1e-9) return ratio(w, ref) > ratio(b, ref);
     return w > b;
   };
@@ -393,7 +398,7 @@ const WHY = {
   first: "First time: find a number of reps that feels right.",
   deload: (uw) => `Deload week: same weight, ${uw === "m" ? "a shorter distance" : uw === "sec" ? "shorter holds" : "fewer reps"}, easy sets.`,
   hold: "A few days off: same as last time.",
-  ramp: (f) => `Back after a break: about ${Math.round(f * 100)}% of your weights from before it, building back up.`,
+  ramp: () => "Back after a break: lighter for a few sessions, building back up.",
   back: "The ramp after the break is done: back to your weights from before it.",
   top: "Top of the range: keep every rep clean.",
   unassisted: "No assistance and every set at the top: keep every rep clean.",

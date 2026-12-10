@@ -475,7 +475,7 @@ function logStep(rec, st) {
     ${dial(st.idx, "r", s.r, unitLabel(s.ex), rstep)}
     ${wt ? dial(st.idx, "w", s.w, weightLabel(s.ex), wstep || 1, s.ex) : ""}
     <button class="start" data-act="done" data-idx="${st.idx}">Save set</button>
-    ${v.t0 && v.t1 && !fix ? `<button class="btn quiet block small" data-act="set-resume" data-idx="${st.idx}">Not done yet? Back to the clock</button>` : ""}
+    ${fix ? "" : v.t0 && v.t1 ? `<button class="btn quiet block small" data-act="set-resume" data-idx="${st.idx}">Not done yet? Back to the clock</button>` : v.t1 ? `<button class="btn quiet block small" data-act="set-cancel" data-idx="${st.idx}">Not done yet? Back</button>` : ""}
     ${setTrail(rec, st.b, s.i, st.idx)}
   </article>`;
 }
@@ -642,7 +642,7 @@ function overviewSheet(rec) {
 async function redoSet(rec, idx) {
   const s = rec.sets[idx];
   if (!s || !s.done) return;
-  const yes = await confirmSheet(`Change ${exName(s.ex)}, set ${s.k + 1}?`, "It comes back on screen with its numbers, to fix and tick again.", "Change it", "Cancel");
+  const yes = await confirmSheet(`Change ${exName(s.ex)}, set ${s.k + 1}?`, "It comes back on screen with its numbers, to fix and save again.", "Change it", "Cancel");
   if (!yes || active() !== rec) return;
   undoSet(rec, idx);
 }
@@ -994,7 +994,7 @@ function toggleSet(rec, idx, el) {
   const E1 = exInfo(s.ex);
   const circuit = rec.plan.blocks[s.b].type === "circuit";
   if (!s.r || s.r <= 0) {
-    nudge(row, "Enter the reps first");
+    nudge(row, E1.unit === "sec" ? "Enter the time first" : E1.unit === "m" ? "Enter the distance first" : "Enter the reps first");
     return true;
   }
   if (!circuit && WEIGHT_LOADS.has(E1.load) && (s.w === null || isNaN(s.w))) {
