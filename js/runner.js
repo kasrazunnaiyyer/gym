@@ -160,7 +160,7 @@ function stepOf(rec, ignoreRest = false) {
 export function stepKey(rec) {
   if (!rec || !rec.ui || !rec.plan) return "";
   const s = stepOf(rec);
-  return [s.t, s.i, s.b, s.k, s.idx].join(":");
+  return [s.t, s.i, s.b, s.k, s.idx, s.t === "set" ? phaseOf(rec, s.idx) : ""].join(":");
 }
 
 export function renderSession(rec) {
@@ -293,7 +293,7 @@ function numbersBlock(rec, it, s, { why = true } = {}) {
   const tg = (it.targets && it.targets[s.k]) || { w: s.w, r: s.r };
   const sug = it.suggestion || {};
   let delta = "";
-  const lastMain = last ? L.mainWeight(last.sets) : null;
+  const lastMain = last ? L.mainWeight(last.sets, { ref: last.plan.w, rng: last.plan.rng || it.reps }) : null;
   const lastU = last ? uSet(last.sets.find((x) => x.w === lastMain)) : u;
   if (last && WEIGHT_LOADS.has(E1.load) && tg.w !== null && tg.w !== undefined && lastU !== u) delta = `was ${L.withU(lastMain, lastU)}`;
   else if (last && WEIGHT_LOADS.has(E1.load) && tg.w !== null && tg.w !== undefined) {
@@ -310,7 +310,7 @@ function numbersBlock(rec, it, s, { why = true } = {}) {
   else if (why && s.k === 0 && sug.why) {
     line =
       sug.basis === "new" && sug.guess
-        ? `<p class="why">First time: a light guess from your body weight, <button class="linkish" data-act="bodyweight">${esc(`${L.bwNum(S1.bodyweight, S1.unit)} ${S1.unit}`)}</button>. Change it if it feels off; the next set adjusts.</p>`
+        ? `<p class="why">First time: a light guess from your body weight, <button class="linkish" data-act="bodyweight">${esc(`${L.bwNum(S1.bodyweight, S1.unit)} ${S1.unit}`)}</button>. Lift what feels right and log it.</p>`
         : `<p class="why">${esc(sug.why)}</p>`;
   }
   return `<div class="nums">${rows.join("")}</div>${line}`;
@@ -339,19 +339,71 @@ function setTrail(rec, bi, ii, cur) {
     .join("")}</div>`;
 }
 
-function setStep(rec, st) {
+// ---------- One set at a time: ready, lifting, log it (1.3.0) ----------
+// Each working set is three screens, as he asked on 2026-12-10: what to lift and a Start button; a
+// clock while he lifts; then what he really did, reps and weight filled in with the target, saved
+// with one tap. The rest runs from the end of the set, not from when it was logged. A set reopened to
+// fix it goes straight to its log screen. rec.ui.lv keeps each set's times by slot, so a reopened app
+// lands on the same screen with the clock still right.
+
+const lvOf = (rec) => (rec.ui.lv = rec.ui.lv || {});
+function phaseOf(rec, idx) {
+  const s = rec.sets[idx];
+  const v = (rec.ui.lv || {})[idx];
+  if (v && v.t0 && !v.t1) return "live";
+  if ((v && (v.t1 || v.redo)) || (s && s.reopened)) return "log";
+  return "ready";
+}
+
+// The rest after a set: none between the halves of a superset or inside a circuit round, and none
+// after the last set of the session.
+function restAfter(rec, idx) {
+  const s = rec.sets[idx];
+  const b = rec.plan.blocks[s.b];
+  const open = (x, i) => i !== idx && !x.done;
+  let rest = b.rest || 0;
+  if (b.type === "circuit") rest = s.i === b.items.length - 1 ? b.rest || 0 : 0;
+  else if (b.type === "pair" && s.i < b.items.length - 1 && rec.sets.some((x, i) => open(x, i) && x.b === s.b && x.k === s.k && x.i > s.i)) rest = 0;
+  if (!rest) return 0;
+  const left = rec.sets.some((x, i) => open(x, i) && x.b === s.b) || rec.plan.blocks.some((_, bi) => bi !== s.b && !blockClosed(rec, bi));
+  return left ? rest : 0;
+}
+
+function setInfo(rec, st) {
   const p = rec.plan;
   const b = p.blocks[st.b];
   const s = rec.sets[st.idx];
   const it = itemFor(rec, s);
   const E1 = exInfo(s.ex);
   const circuit = b.type === "circuit";
-  const wt = hasWeight(s.ex) && !circuit;
-  const src = imgSrc(it.ex, it.base);
   const total = rec.sets.filter((x) => x.b === st.b && x.i === s.i).length;
-  const tag = circuit ? `ROUND ${s.k + 1} OF ${b.rounds}` : `${st.b + 1} OF ${p.blocks.length}${b.optional ? " · IF TIME" : ""}`;
-  const label = circuit ? `Move ${s.i + 1} of ${b.items.length}` : b.type === "pair" ? `Superset ${s.i ? "B" : "A"} · set ${s.k + 1} of ${total}` : `Set ${s.k + 1} of ${total}`;
-  const target = circuit ? it.repsText : `${repRange(it.reps, E1.unit)}${E1.unit === "reps" ? " reps" : ""}${E1.perSide ? " each side" : ""}`;
+  return {
+    p,
+    b,
+    s,
+    it,
+    E1,
+    circuit,
+    // How hard: reps left in the tank. A hold or a carry has no reps to leave.
+    rir: circuit || (E1.unit || "reps") !== "reps" ? "" : `<span>Stop ${esc(p.rirText)} reps short</span>`,
+    wt: hasWeight(s.ex) && !circuit,
+    tag: circuit ? `ROUND ${s.k + 1} OF ${b.rounds}` : `${st.b + 1} OF ${p.blocks.length}${b.optional ? " · IF TIME" : ""}`,
+    label: circuit ? `Move ${s.i + 1} of ${b.items.length}` : b.type === "pair" ? `Superset ${s.i ? "B" : "A"} · set ${s.k + 1} of ${total}` : `Set ${s.k + 1} of ${total}`,
+    target: circuit ? it.repsText : `${repRange(it.reps, E1.unit)}${E1.unit === "reps" ? " reps" : ""}${E1.perSide ? " each side" : ""}`,
+  };
+}
+
+function setStep(rec, st) {
+  const ph = phaseOf(rec, st.idx);
+  if (ph === "live") return liveStep(rec, st);
+  if (ph === "log") return logStep(rec, st);
+  return readyStep(rec, st);
+}
+
+// 1. Ready: the exercise, last time, best, today's numbers and why, then Start.
+function readyStep(rec, st) {
+  const { b, s, it, circuit, tag, label, target, rir } = setInfo(rec, st);
+  const src = imgSrc(it.ex, it.base);
   let then = "";
   if (b.type === "pair") {
     const o = b.items[1 - s.i];
@@ -360,22 +412,71 @@ function setStep(rec, st) {
     const nx = b.items[s.i + 1];
     then = `<div class="then">${nx ? `Then ${esc(nx.short || nx.name)}, no rest.` : `Last move of the round: ${b.rest} s rest after it.`}</div>`;
   }
-  const wstep = wt ? L.gridFor(s.ex, C.db.records, SD(), uOf(s.ex)).step || L.defaultStep(s.ex, uOf(s.ex), SD()) || 1 : 1;
-  const rstep = E1.unit === "sec" || E1.unit === "m" ? 5 : 1;
-  return `<article class="card ex-card setcard" data-row="${st.idx}">
-    <div class="ex-media">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">${tag}</span>${toolBtns(it, st.b, s.i, !!(s.reopened || it.own))}</div>
+  return `<article class="card ex-card setcard ready">
+    <div class="ex-media">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">${tag}</span>${toolBtns(it, st.b, s.i, !!it.own)}</div>
     <div class="ex-body">
       <div class="eyebrow">${label}</div>
       <h1 class="ex-name">${esc(it.name)}</h1>
-      <div class="ex-meta"><span>${esc(target)}</span>${circuit ? "" : `<span>Stop ${esc(p.rirText)} reps short</span>`}</div>
+      <div class="ex-meta"><span>${esc(target)}</span>${rir}</div>
       ${then}
       ${circuit ? "" : numbersBlock(rec, it, s)}
       ${it.note ? `<div class="muted small">${esc(it.note)}</div>` : ""}
-      ${wt ? dial(st.idx, "w", s.w, weightLabel(s.ex), wstep || 1, s.ex) : ""}
-      ${dial(st.idx, "r", s.r, unitLabel(s.ex), rstep)}
-      <button class="start" data-act="done" data-idx="${st.idx}">Done</button>
+      <button class="start" data-act="set-start" data-idx="${st.idx}">${circuit ? "Start" : "Start set"}</button>
+      <button class="btn quiet block small" data-act="set-log" data-idx="${st.idx}">Already done? Log it</button>
       ${setTrail(rec, st.b, s.i, st.idx)}
     </div>
+  </article>`;
+}
+
+// The set clock's ring: a hold fills it up to the top of its range; anything else goes round once a minute.
+function setRingPct(s, it, sec) {
+  if (exInfo(s.ex).unit === "sec" && it.reps && it.reps[1] > 0) return Math.min(1, sec / it.reps[1]);
+  return (sec % 60) / 60;
+}
+
+// 2. Lifting: a clock counting up, the target and one cue, and Done.
+function liveStep(rec, st) {
+  const { s, it, E1, circuit, label, target, rir } = setInfo(rec, st);
+  const v = rec.ui.lv[st.idx];
+  const sec = Math.max(0, (Date.now() - v.t0) / 1000);
+  const goal = circuit ? it.repsText : fmtSet(s.ex, s.w, s.r, uOf(s.ex));
+  const cue = (E1.cues || [])[0];
+  return `<div class="stepwrap live-step">
+    <div class="eyebrow center">${esc(label)}</div>
+    <h1 class="ex-name center">${esc(it.name)}</h1>
+    <div class="bigring${E1.unit === "sec" ? " gold" : ""}" id="setRing"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="45"/><circle class="prog" id="setProg" cx="50" cy="50" r="45" stroke-dasharray="282.7" stroke-dashoffset="${282.7 * (1 - setRingPct(s, it, sec))}"/></svg>
+      <div class="inner"><b id="setT" data-idx="${st.idx}">${mmss(sec)}</b><span>${esc(goal)}</span></div></div>
+    ${circuit ? "" : `<div class="ex-meta center"><span>${esc(target)}</span>${rir}</div>`}
+    ${cue ? `<p class="cue">${esc(cue)}</p>` : ""}
+    <button class="start cyan" data-act="set-stop" data-idx="${st.idx}">Done</button>
+    <button class="btn quiet block small" data-act="set-cancel" data-idx="${st.idx}">Not started yet</button>
+  </div>`;
+}
+
+const restLine = (left) => (left > 0 ? `Rest <b>${mmss(Math.ceil(left))}</b>` : "Rest over");
+
+// 3. Log it: how many reps, at what weight, filled in with the target; Save.
+function logStep(rec, st) {
+  const { s, it, E1, wt, label } = setInfo(rec, st);
+  const v = (rec.ui.lv || {})[st.idx] || {};
+  const fix = !!(v.redo || s.reopened);
+  const dur = v.t0 && v.t1 ? (v.t1 - v.t0) / 1000 : s.dur || 0;
+  const rest = fix || !v.t1 ? 0 : restAfter(rec, st.idx);
+  const until = rest ? v.t1 + rest * 1000 : 0;
+  const bits = [dur ? `<span>Took <b>${mmss(dur)}</b></span>` : "", until ? `<span id="logRest" data-until="${until}">${restLine((until - Date.now()) / 1000)}</span>` : ""].filter(Boolean);
+  const q = E1.unit === "sec" ? "How long did you hold?" : E1.unit === "m" ? "How far did you go?" : "How many reps?";
+  const wstep = wt ? L.gridFor(s.ex, C.db.records, SD(), uOf(s.ex)).step || L.defaultStep(s.ex, uOf(s.ex), SD()) || 1 : 1;
+  const rstep = E1.unit === "sec" || E1.unit === "m" ? 5 : 1;
+  return `<article class="card stepcard logcard" data-row="${st.idx}">
+    <div class="row between"><div class="eyebrow">${esc(label)}${fix ? " · fix it" : ""}</div>${toolBtns(it, st.b, s.i, !!it.own)}</div>
+    <div class="logname">${esc(it.name)}</div>
+    <h1 class="logq">${q}</h1>
+    ${bits.length ? `<div class="logmeta">${bits.join("")}</div>` : ""}
+    ${dial(st.idx, "r", s.r, unitLabel(s.ex), rstep)}
+    ${wt ? dial(st.idx, "w", s.w, weightLabel(s.ex), wstep || 1, s.ex) : ""}
+    <button class="start" data-act="done" data-idx="${st.idx}">Save set</button>
+    ${v.t0 && v.t1 && !fix ? `<button class="btn quiet block small" data-act="set-resume" data-idx="${st.idx}">Not done yet? Back to the clock</button>` : ""}
+    ${setTrail(rec, st.b, s.i, st.idx)}
   </article>`;
 }
 
@@ -548,13 +649,18 @@ async function redoSet(rec, idx) {
 
 function undoSet(rec, idx) {
   const s = rec.sets[idx];
+  // Its log screen comes back with its numbers, and after it the rest that was running, if any.
+  lvOf(rec)[idx] = { redo: true, t: s.t, restUntil: rec.ui.restUntil > Date.now() ? rec.ui.restUntil : 0, restTotal: rec.ui.restTotal || 0 };
   s.done = false;
   delete s.t;
   s.reopened = true;
   // A change this set made to the sets after it (a set far off the range) is taken back with it.
   const key = `${s.b}-${s.i}`;
   const adj = (rec.ui.adj || {})[key];
-  if (adj && adj.src === idx) {
+  // A later set of this exercise already done at the moved weight decided the sets after it: keep them.
+  const laterDone = rec.sets.some((o) => o !== s && o.done && o.b === s.b && o.i === s.i && o.ex === s.ex && o.k > s.k);
+  if (adj && adj.src === idx && laterDone) delete rec.ui.adj[key];
+  else if (adj && adj.src === idx) {
     const it = rec.plan.blocks[s.b].items[s.i];
     for (const p of adj.prev || []) {
       const o = rec.sets[p.i];
@@ -566,7 +672,7 @@ function undoSet(rec, idx) {
       delete o.w0;
       if (p.u) o.u = p.u;
       else delete o.u;
-      if (it.targets && p.tg) it.targets[o.k] = p.tg;
+      if (it.targets && p.tg) it.targets[o.k] = { ...p.tg, w: p.w, r: p.r };
     }
     delete rec.ui.adj[key];
   }
@@ -614,6 +720,16 @@ export function onFocus(e) {
 
 // A second tap right after a set is checked lands on whatever moved under the finger: ignore it.
 let lastToggle = 0;
+// From one screen of a set to the next.
+function setMove(rec, fx) {
+  lastToggle = Date.now();
+  if (document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  fx();
+  S.upsert(C.db, rec);
+  C.render();
+  window.scrollTo({ top: 0 });
+  return true;
+}
 export async function onAct(act, el) {
   const rec = active();
   if (!rec) return false;
@@ -647,6 +763,39 @@ export async function onAct(act, el) {
         if (ri) ri.value = s.r ?? "";
       }
       return true;
+    }
+    case "set-start": {
+      const lv = lvOf(rec);
+      // One clock at a time: one left running on a set he moved away from is dropped.
+      for (const k of Object.keys(lv)) if (lv[k].t0 && !lv[k].t1) delete lv[k];
+      lv[idx] = { t0: Date.now() };
+      return setMove(rec, () => {
+        FX.SFX.go();
+        FX.buzz(40);
+      });
+    }
+    case "set-stop": {
+      const v = lvOf(rec)[idx];
+      if (!v || !v.t0 || v.t1) return true;
+      v.t1 = Date.now();
+      const s = rec.sets[idx];
+      // A hold is logged as the time it lasted.
+      if (s && exInfo(s.ex).unit === "sec") s.r = Math.max(1, Math.round((v.t1 - v.t0) / 1000));
+      return setMove(rec, () => {
+        FX.SFX.restDone();
+        FX.buzz([60, 40, 60]);
+      });
+    }
+    case "set-log":
+      lvOf(rec)[idx] = { t1: Date.now() };
+      return setMove(rec, () => FX.SFX.tap());
+    case "set-cancel":
+      delete lvOf(rec)[idx];
+      return setMove(rec, () => FX.SFX.undo());
+    case "set-resume": {
+      const v = lvOf(rec)[idx];
+      if (v && v.t0) delete v.t1;
+      return setMove(rec, () => FX.SFX.tap());
     }
     case "done":
       return toggleSet(rec, idx, el);
@@ -823,6 +972,7 @@ function toggleSet(rec, idx, el) {
     undoSet(rec, idx);
     return true;
   }
+  const v = (rec.ui.lv || {})[idx] || null;
   const u0 = uOf(s.ex);
   const row = document.querySelector(`[data-row="${idx}"]`);
   let typed = false;
@@ -855,6 +1005,7 @@ function toggleSet(rec, idx, el) {
   lastToggle = Date.now();
   s.done = true;
   s.t = S.nowISO();
+  if (v && v.t0 && v.t1) s.dur = Math.max(1, Math.round((v.t1 - v.t0) / 1000));
   delete s.reopened;
   delete rec.ui.restWarm;
   const b = rec.plan.blocks[s.b];
@@ -909,16 +1060,22 @@ function toggleSet(rec, idx, el) {
   const complete = blockComplete(rec, s.b);
   const doneCount = rec.sets.filter((x) => x.done).length;
 
-  // Rest: none between the two halves of a superset or inside a circuit round.
-  let rest = b.rest || 0;
-  if (b.type === "pair" && s.i < b.items.length - 1 && rec.sets.some((x) => x.b === s.b && x.k === s.k && x.i > s.i && !x.done)) rest = 0;
-  if (circuit) rest = s.i === b.items.length - 1 ? b.rest : 0;
+  // The rest runs from the end of the set (Done on the clock), not from when it was logged. A set
+  // reopened to fix it gets back the rest that was running then, or none.
+  const rest = restAfter(rec, idx);
   if (complete) rec.ui.block = firstOpenBlock(rec, s.b + 1);
   const allDone = rec.ui.block >= rec.plan.blocks.length;
-  if (allDone) rest = 0;
-  rec.ui.restUntil = rest ? Date.now() + rest * 1000 : 0;
-  rec.ui.restTotal = rest;
+  let until = 0;
+  let total = rest;
+  if (v && v.redo) {
+    until = v.restUntil || 0;
+    total = v.restTotal || rest;
+  } else if (rest && !allDone) until = (v && v.t1 ? v.t1 : Date.now()) + rest * 1000;
+  if (until && until < Date.now() + 3000) until = 0;
+  rec.ui.restUntil = until;
+  rec.ui.restTotal = until ? Math.max(total, Math.ceil((until - Date.now()) / 1000)) : 0;
   rec.ui.beeped = {};
+  if (rec.ui.lv) delete rec.ui.lv[idx];
   S.upsert(C.db, rec);
 
   let word = "";
@@ -926,7 +1083,7 @@ function toggleSet(rec, idx, el) {
   else word = FX.setDone(el, { last: complete, n: doneCount });
   C.render();
   window.scrollTo({ top: 0 });
-  if (!rest && !complete && !allDone) {
+  if (!until && !complete && !allDone) {
     const nx = stepOf(rec);
     const ns = nx.idx !== undefined ? rec.sets[nx.idx] : null;
     if (ns) toast(`Now ${exName(ns.ex)}`, null, null, 1600);
@@ -985,11 +1142,12 @@ function applySwap(rec, bi, ii, id) {
   const b = rec.plan.blocks[bi];
   const it = b.items[ii];
   const E1 = exInfo(id);
+  const was = it.ex;
   const sug = E.suggestLoad(id, C.db.records, it.reps, { todayISO: rec.date, settings: C.settings(), ramp: rec.plan.rampCtx || null, deload: rec.deload, rir: rec.plan.rir });
   Object.assign(it, { ex: id, name: E1.name, short: E1.short, unit: E1.unit, load: E1.load, perSide: E1.perSide, swapped: id !== it.base, suggestion: sug, warm: [] });
   it.targets = Array.from({ length: it.sets }, (_, k) => ({ w: sug.w, r: sug.perSet && sug.perSet[k] !== undefined ? sug.perSet[k] : sug.reps }));
   rec.sets.forEach((s) => {
-    if (s.b === bi && s.i === ii && !s.done && !s.reopened) {
+    if (s.b === bi && s.i === ii && !s.done && (!s.reopened || s.ex === was)) {
       Object.assign(s, { ex: id, w: sug.w, r: it.targets[s.k] ? it.targets[s.k].r : sug.reps, editedW: false });
       if (sug.u === "lb" && hasWeight(id)) s.u = "lb";
       else delete s.u;
@@ -1106,7 +1264,7 @@ function refreshGuesses(rec) {
 }
 
 async function sessionMenu(rec) {
-  const done = rec.sets.filter((s) => s.done).length;
+  const done = rec.sets.filter((s) => s.done).length + pendingSets(rec).length;
   openSheet(`<div class="guide">
     <div class="eyebrow">${esc(rec.plan.name)} · ${plural(done, "set")} done</div>
     <h2>Stop here?</h2>
@@ -1137,7 +1295,31 @@ async function sessionMenu(rec) {
   return true;
 }
 
+// Sets lifted but not saved: finished on the clock and not logged yet, or reopened and not saved
+// again. Finishing the session saves them with the numbers on their log screen.
+function pendingSets(rec) {
+  const lv = (rec.ui && rec.ui.lv) || {};
+  return rec.sets
+    .map((s, i) => i)
+    .filter((i) => {
+      const s = rec.sets[i];
+      if (s.done || !(s.reopened || (lv[i] && lv[i].t1)) || !(Number(s.r) > 0)) return false;
+      const circuit = rec.plan.blocks[s.b].type === "circuit";
+      return circuit || !WEIGHT_LOADS.has(exInfo(s.ex).load) || (s.w !== null && s.w !== undefined && !isNaN(s.w));
+    });
+}
+
 export function finishLift(rec, { quiet = false } = {}) {
+  const pend = pendingSets(rec);
+  for (const i of pend) {
+    const s = rec.sets[i];
+    const v = (rec.ui.lv || {})[i] || {};
+    s.done = true;
+    s.t = v.t || (v.t1 ? new Date(v.t1).toISOString() : S.nowISO());
+    if (v.t0 && v.t1) s.dur = Math.max(1, Math.round((v.t1 - v.t0) / 1000));
+    delete s.reopened;
+  }
+  for (const ex of new Set(pend.map((i) => rec.sets[i]).filter((s) => rec.plan.blocks[s.b].type !== "circuit").map((s) => s.ex))) rebuildPR(rec, ex);
   const doneSets = rec.sets.filter((s) => s.done);
   if (!doneSets.length) {
     S.removeRecord(C.db, rec.id);
@@ -1151,7 +1333,7 @@ export function finishLift(rec, { quiet = false } = {}) {
   rec.planned = rec.plan.blocks.flatMap((b) =>
     b.items.map((it) => ({ ex: it.ex, sets: it.sets, reps: it.reps, w: it.targets && it.targets[0] ? it.targets[0].w : null, optional: !!b.optional || undefined })),
   );
-  rec.sets = doneSets.map((s) => ({ ex: s.ex, w: hasWeight(s.ex) && s.w !== undefined ? s.w : null, r: s.r, done: true, t: s.t, opt: rec.plan.blocks[s.b] && rec.plan.blocks[s.b].optional ? true : undefined, u: s.u === "lb" && hasWeight(s.ex) ? "lb" : undefined }));
+  rec.sets = doneSets.map((s) => ({ ex: s.ex, w: hasWeight(s.ex) && s.w !== undefined ? s.w : null, r: s.r, done: true, t: s.t, opt: rec.plan.blocks[s.b] && rec.plan.blocks[s.b].optional ? true : undefined, u: s.u === "lb" && hasWeight(s.ex) ? "lb" : undefined, dur: s.dur || undefined }));
   rec.prs = rec.prs.map((p) => ({ ex: p.ex, type: p.type, text: p.text }));
   rec.status = "done";
   rec.end = end;
@@ -1187,6 +1369,7 @@ function tickLift(rec) {
   const u = rec.ui;
   if (!u || !rec.plan) return;
   if (u.block === -1) return tickWarm(rec);
+  tickSet(rec);
   if (!u.restUntil) return;
   const left = (u.restUntil - Date.now()) / 1000;
   if (left <= -1.5) {
@@ -1219,6 +1402,39 @@ function tickLift(rec) {
     FX.SFX.restDone();
     FX.buzz([200, 80, 200]);
   }
+}
+
+// The set clock counts up while he lifts; a hold beeps at the low end of its range and chimes at the
+// top. On the log screen, the rest that started at Done counts down.
+function tickSet(rec) {
+  const t = $("#setT");
+  if (t) {
+    const idx = +t.dataset.idx;
+    const v = (rec.ui.lv || {})[idx];
+    const s = rec.sets[idx];
+    if (v && v.t0 && !v.t1 && s) {
+      const sec = (Date.now() - v.t0) / 1000;
+      t.textContent = mmss(sec);
+      const it = itemFor(rec, s);
+      const prog = $("#setProg");
+      if (prog) prog.setAttribute("stroke-dashoffset", String(282.7 * (1 - setRingPct(s, it, sec))));
+      if (exInfo(s.ex).unit === "sec" && it.reps) {
+        v.beep = v.beep || {};
+        if (sec >= it.reps[0] && !v.beep.lo) {
+          v.beep.lo = 1;
+          FX.SFX.count();
+          FX.buzz(40);
+        }
+        if (sec >= it.reps[1] && !v.beep.hi) {
+          v.beep.hi = 1;
+          FX.SFX.restDone();
+          FX.buzz([200, 80, 200]);
+        }
+      }
+    }
+  }
+  const lr = $("#logRest");
+  if (lr) lr.innerHTML = restLine((Number(lr.dataset.until) - Date.now()) / 1000);
 }
 
 // A timed warm-up move (the bike): the ring fills, three beeps, then a call to move on.
