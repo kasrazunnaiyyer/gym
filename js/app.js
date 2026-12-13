@@ -14,7 +14,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.4.0";
+const APP_VERSION = "1.5.0";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -195,7 +195,7 @@ function hero(plan, day) {
     const S1 = SESSIONS[id];
     return `<section class="hero"><div class="eyebrow">Today · ${esc(PHASES[p.phase] ? PHASES[p.phase].name : "")}${p.deload ? " · deload" : ""}</div>
       <h1 class="hero-title gradient">${esc(S1.name)}</h1>
-      <div class="hero-sub"><span>${esc(S1.focus)}</span><span>~${S1.minutes} min</span><span>Stop ${esc(p.rirText)} reps short</span></div>
+      <div class="hero-sub"><span>${esc(S1.focus)}</span><span>~${S1.minutes} min</span><span>${p.test ? "One all-out set each" : `Stop ${esc(p.rirText)} reps short`}</span></div>
       ${rl}
       <button class="start" data-act="start">Start</button>
       <div class="preview">${previewRows(p)}</div></section>`;
@@ -221,7 +221,7 @@ function previewRows(p) {
   return p.blocks
     .flatMap((b) =>
       b.items.map((it, ii) => {
-        const w = it.suggestion && it.suggestion.w !== null && it.suggestion.w !== undefined && it.load !== "none" && it.load !== "bodyweight" ? ` · ${L.withU(it.suggestion.w, L.unitOf(it.ex, SD()))}${it.load === "assist" ? " assist" : ""}` : "";
+        const w = it.suggestion && it.suggestion.w !== null && it.suggestion.w !== undefined && it.load !== "none" && it.load !== "bodyweight" ? ` · ${L.wText(it.ex, it.suggestion.w, L.unitOf(it.ex, SD()), SD())}${it.load === "assist" ? " assist" : ""}` : "";
         const mark = b.type === "pair" ? `<span class="pair-mark">${ii ? "B" : "A"}</span>` : "";
         return `<button class="pv" data-act="guide" data-ex="${it.ex}">${thumb(it.ex, it.base)}<b>${mark}${esc(it.short || it.name)}${b.optional ? ' <span class="muted small">if time</span>' : ""}</b><span class="pv-sets">${it.sets} × ${repRange(it.reps, it.unit)}${w}</span></button>`;
       }),
@@ -446,7 +446,7 @@ function peekDay(iso) {
         if (!by.has(s.ex)) by.set(s.ex, []);
         // Each set in the unit it was lifted in, marked when that is not the one in use now.
         const su = s.u === "lb" ? "lb" : "kg";
-        by.get(s.ex).push(s.w !== null && s.w !== undefined && r.kind === "lift" && L.hasWeight(s.ex) ? `${L.num(s.w, su)}${su !== L.unitOf(s.ex, SD()) ? su : ""}×${s.r}` : `${s.r}`);
+        by.get(s.ex).push(s.w !== null && s.w !== undefined && r.kind === "lift" && L.hasWeight(s.ex) ? (L.plateOf(s.ex, SD()) ? `P${L.plateN(s.w, L.plateOf(s.ex, SD()))}×${s.r}` : `${L.num(s.w, su)}${su !== L.unitOf(s.ex, SD()) ? su : ""}×${s.r}`) : `${s.r}`);
       }
       for (const [ex, sets] of by) lines.push(`<div class="pv" data-guide="${ex}">${thumb(ex)}<b>${esc(exInfo(ex).short || exInfo(ex).name)}</b><span class="pv-sets">${esc(sets.join("  "))}</span></div>`);
     }
@@ -462,7 +462,7 @@ function peekDay(iso) {
     else if (p.type === "LIFT" && SESSIONS[p.session]) {
       const pr = E.prescribe(p.session, db.records, { todayISO: iso, phase: p.phase, ramp: iso === t ? p.ramp : null, deload: !!p.deload, settings: settings() });
       const S1 = SESSIONS[p.session];
-      body = `${head(`${when}${p.deload ? " · deload" : ""}`, S1.name, `${S1.focus} · about ${S1.minutes} min · stop ${pr.rirText} reps short`)}
+      body = `${head(`${when}${p.deload ? " · deload" : ""}`, S1.name, `${S1.focus} · about ${S1.minutes} min · ${pr.test ? "one all-out set each" : `stop ${pr.rirText} reps short`}`)}
         <div class="preview">${previewRows(pr)}</div>
         ${iso === t ? "" : `<p class="muted small" style="margin:0">A forecast. The weights are set on the day, from your last sessions.</p>`}`;
     } else if (p.type === "EASY") {
@@ -988,7 +988,7 @@ function openGuide(id) {
     : "";
   const table = hist.length
     ? `<div><h4>Your last sessions</h4><table class="mini"><tbody>${hist
-        .map((h) => `<tr><td>${esc(E.pretty(h.date).replace(/^\w+ /, ""))}</td><td>${esc(h.sets.map((s) => (wt && s.w !== null && s.w !== undefined ? `${L.num(s.w, s.u === "lb" ? "lb" : "kg")}${(s.u === "lb" ? "lb" : "kg") !== u ? (s.u === "lb" ? "lb" : "kg") : ""}×${s.r}` : `${s.r}`)).join("  "))}</td></tr>`)
+        .map((h) => `<tr><td>${esc(E.pretty(h.date).replace(/^\w+ /, ""))}</td><td>${esc(h.sets.map((s) => (wt && s.w !== null && s.w !== undefined ? (L.plateOf(id, S1) ? `P${L.plateN(s.w, L.plateOf(id, S1))}×${s.r}` : `${L.num(s.w, s.u === "lb" ? "lb" : "kg")}${(s.u === "lb" ? "lb" : "kg") !== u ? (s.u === "lb" ? "lb" : "kg") : ""}×${s.r}`) : `${s.r}`)).join("  "))}</td></tr>`)
         .join("")}</tbody></table></div>`
     : "";
   const units = wt
@@ -1177,6 +1177,29 @@ function checksSheet() {
   });
 }
 
+// The weight of one plate on a machine with unmarked plates.
+function plateSheet(id) {
+  const cur = (settings().plates || {})[id];
+  openSheet(`<div class="guide"><div class="eyebrow">${esc(EXERCISES[id].name)}</div><h2>One plate weighs</h2>
+    <p class="muted small" style="margin:0">Ask the gym, or read it off a plate. Your past sets keep their plate numbers; their kg update.</p>
+    <div class="sheet-list"><label class="big-input"><input inputmode="decimal" id="plKg" value="${esc(String(cur))}"><span>kg per plate</span></label></div>
+    <div class="session-actions"><button class="btn" data-pl="off">Back to kg</button><button class="btn gold" data-pl="save">Save</button></div>
+    <button class="btn block" data-close>Cancel</button></div>`);
+  $$("[data-pl]", $("#sheetBody")).forEach((b) =>
+    b.addEventListener("click", () => {
+      if (b.dataset.pl === "off") RUN.setPlate(id, 0, RUN.active());
+      else {
+        const kg = Number($("#plKg").value.replace(",", "."));
+        if (!(kg > 0 && kg < 50)) return toast("Enter the kg of one plate, for example 7.5.");
+        RUN.setPlate(id, kg, RUN.active());
+      }
+      closeSheet();
+      render();
+      toast("Saved.");
+    }),
+  );
+}
+
 // One-time sign-in. Email and password; the first time, "Create account" sends a confirmation email.
 function signInSheet(note = "") {
   openSheet(`<div class="guide"><h2>Sign in to sync</h2>
@@ -1238,6 +1261,7 @@ function settingsSheet() {
       ${tog("haptics", "Vibration", "Taps and timer alerts. Not on iPhone.", raw.haptics !== false)}
       ${tog("voice", "Voice cues", "Spoken cues in intervals and mobility.", raw.voice !== false)}
     </div>
+    ${Object.keys(raw.plates || {}).filter((id) => EXERCISES[id]).length ? `<div><h4>Plate stacks</h4><div class="sheet-list">${Object.entries(raw.plates).filter(([id]) => EXERCISES[id]).map(([id, kg]) => `<button class="option" data-plate="${id}"><b>${esc(EXERCISES[id].short || EXERCISES[id].name)}: one plate = ${esc(String(kg))} kg</b><span>Your estimate. Tap to enter the real weight when the gym tells you; past sets update.</span></button>`).join("")}</div></div>` : ""}
     ${swaps.length ? `<div><h4>Saved swaps</h4><div class="sheet-list">${swaps.map(([a, b]) => `<button class="option" data-unswap="${a}"><b>${esc(EXERCISES[b].short || EXERCISES[b].name)}</b><span>Instead of ${esc(EXERCISES[a].short || EXERCISES[a].name)}. Tap to undo.</span></button>`).join("")}</div></div>` : ""}
     <div><h4>Data</h4><div class="sheet-list">
       ${CLOUD.signedIn()
@@ -1294,6 +1318,7 @@ function settingsSheet() {
       b.remove();
     }),
   );
+  $$("[data-plate]", body).forEach((b) => b.addEventListener("click", () => plateSheet(b.dataset.plate)));
   $$("[data-sact]", body).forEach((b) =>
     b.addEventListener("click", async () => {
       if (b.dataset.sact === "send") return sendToCoach();

@@ -29,8 +29,28 @@ const gap = (r, lo, hi) => (r < lo ? lo - r : r > hi ? r - hi : 0);
 
 // ---------- Units ----------
 
+// ---------- Plates ----------
+// A machine or cable stack with unmarked plates: he logs the pin number ("plate 8"). Stored in kg as
+// plates x the plate's weight (his estimate until the gym confirms it: 7.5 kg, his own count on
+// 2026-12-12). Changing the plate weight later rescales that exercise's history (runner.setPlateKg),
+// so the plate numbers he did stay the truth.
+export const PLATE_DEFAULT = 7.5;
+export const plateKit = (exId) => ["machine", "cable"].includes(exInfo(exId).load);
+export function plateOf(exId, S = {}) {
+  const p = Number((S.plates || {})[exId]);
+  return plateKit(exId) && p > 0 ? p : 0;
+}
+export const plateN = (kg, p) => Math.round((Number(kg) || 0) / p);
+// A weight as he reads it on this exercise: "plate 8" on a plate stack, else "60 kg".
+export function wText(exId, kg, u, S = {}) {
+  const p = plateOf(exId, S);
+  if (p && isNum(kg)) return `plate ${plateN(kg, p)}`;
+  return withU(kg, u);
+}
+
 // Each exercise can have its own unit (a pound stack in a kilo gym); otherwise the default.
 export function unitOf(exId, S = {}) {
+  if (plateOf(exId, S)) return "kg";
   const own = (S.units || {})[exId];
   if (own === "kg" || own === "lb") return own;
   return S.unit === "lb" ? "lb" : "kg";
@@ -127,6 +147,8 @@ export function defaultStep(exId, u, S = {}) {
 }
 
 export function gridFor(exId, history, S = {}, u = unitOf(exId, S)) {
+  const pl = plateOf(exId, S);
+  if (pl) return { step: pl, base: 0, plate: pl };
   const step0 = defaultStep(exId, u, S);
   if (!step0) return { step: 0, base: 0 };
   const E = exInfo(exId);
@@ -230,7 +252,7 @@ export function exerciseHistory(history, exId, beforeISO = "9999-12-31") {
     .filter((r) => r && r.status === "done" && r.kind === "lift" && r.date < beforeISO)
     .sort(byTime)
     .reverse()
-    .map((r) => ({ date: r.date, id: r.id, deload: !!r.deload, ramp: !!r.ramp, rampTier: (r.ramp && r.ramp.tier) || null, plan: planOf(r, exId), sets: (r.sets || []).filter((s) => s && s.done && !s.warm && s.ex === exId) }))
+    .map((r) => ({ date: r.date, id: r.id, test: r.session === "TEST", rirPlan: parseInt(r.rir, 10), deload: !!r.deload, ramp: !!r.ramp, rampTier: (r.ramp && r.ramp.tier) || null, plan: planOf(r, exId), sets: (r.sets || []).filter((s) => s && s.done && !s.warm && s.ex === exId) }))
     .filter((x) => x.sets.length);
 }
 
@@ -390,10 +412,15 @@ export function startGuess(exId, S, grid, u) {
 //   - Deload weeks and his first days back keep their own rules (rules.js).
 //   - Assisted pull-ups run the other way: progress is less assistance.
 
+const canHarderW = (assist, v0) => !assist || v0 > EPS;
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const dayTxt = (iso) => `${Number(iso.slice(8, 10))} ${MON[Number(iso.slice(5, 7)) - 1]}`;
 const amt = (n, uw) => (uw === "m" ? `${n} m` : uw === "sec" ? `${n} s` : `${n} ${n === 1 ? "rep" : "reps"}`);
 const oneMore = (uw) => (uw === "reps" ? "one more rep" : "a little more");
 
 const WHY = {
+  test: (n) => `Test set: a weight you should fail at after about ${n} reps. Go until a rep fails with good form, then log every rep you did.`,
+  fromTest: (iso, set, mid, rir) => `From your test on ${dayTxt(iso)} (${set} to failure): the weight for about ${mid} reps with ${rir} left.`,
   guess: "First time. A light guess from your body weight: lift what feels right and log it.",
   first: "First time: find a number of reps that feels right.",
   deload: (uw) => `Deload week: same weight, ${uw === "m" ? "a shorter distance" : uw === "sec" ? "shorter holds" : "fewer reps"}, easy sets.`,
@@ -513,7 +540,31 @@ export function recommend(exId, history, rng, ctx) {
   const harder = (k) => (assist ? Math.max(0, v0 - k * step) : v0 + k * step);
   const easier = (k) => (assist ? v0 + k * step : Math.max(lightV, v0 - k * step));
   const effV = (v) => effective(E, fromU(v, u), S);
-  const cap = Math.max(...atW.map((s) => capacityOf(effW, s.r || 0, rir)));
+  // His own count of reps left after each set when he gave one; else what that session asked for.
+  const left = (s, p) => (isNum(s.rir) ? Number(s.rir) : Number.isFinite(p.rirPlan) ? p.rirPlan : rir);
+  const cap = Math.max(...atW.map((s) => capacityOf(effW, s.r || 0, left(s, last))));
+
+  // ---- Test day (Option A, his pick of 2026-12-13) ----
+  // The test set: the weight he should fail at after about 10 reps, from his best estimate so far
+  // (Epley on the reps done plus the reps he had left). Not above +25% of the last weight at once.
+  if (ctx.test && canHarderW(assist, v0)) {
+    // The nearest weight, not the easier one: the set ends at failure anyway, and rounding down a
+    // whole plate would turn a 10-rep test into a 15-rep one.
+    const target = Math.min(loadFor(cap, P.testReps, 0), effW * P.calibrationCap);
+    const v = onGrid(fromEffective(E, target, S), "near");
+    const est = Math.round(repsAt(cap, effective(E, fromU(v, u), S), 0) * 10) / 10;
+    return out({ w: fromU(v, u), reps: clamp(Math.round(est), lo, hi), est, basis: "test", why: WHY.test(P.testReps) });
+  }
+  // The first session after a test: the weight for the middle of the range with today's reps left,
+  // from the test set alone (it went to failure, so it is the truest number there is).
+  if (last.test && !ctx.test) {
+    const capT = Math.max(...last.sets.map((s) => capacityOf(effective(E, s.w, S), s.r || 0, isNum(s.rir) ? Number(s.rir) : 0)));
+    const v = onGrid(fromEffective(E, loadFor(capT, mid, rir), S));
+    const est = repsAt(capT, effective(E, fromU(v, u), S), rir);
+    const best = last.sets.reduce((a, s) => (!a || capacityOf(effective(E, s.w, S), s.r || 0, 0) > capacityOf(effective(E, a.w, S), a.r || 0, 0) ? s : a), null);
+    const setTxt = `${wText(exId, best.w, best.u === "lb" ? "lb" : "kg", S)} × ${best.r}`;
+    return out({ w: fromU(v, u), reps: clamp(Math.round(est), lo, hi), est: Math.round(est * 10) / 10, basis: "fromTest", from: W, why: WHY.fromTest(last.date, setTxt, mid, rir) });
+  }
   const steady = past.filter((p) => !p.deload && !p.ramp);
   const canHarder = !assist || v0 > EPS;
   const jump = canHarder && effW > 0 ? Math.abs(effV(harder(1)) - effW) / effW : 0;
@@ -529,7 +580,11 @@ export function recommend(exId, history, rng, ctx) {
   if (minR >= hi && !canHarder) return out({ w: Wn, reps: hi, basis: "top", why: WHY.unassisted });
   if (minR >= need) {
     let k = 1;
-    const way = minR - hi >= P.wayOver && !big;
+    // Far past the top, or at the top with many more reps left than the session asked for (his own
+    // count after each set): a bigger step, sized from what the sets showed.
+    const plan = Number.isFinite(last.rirPlan) ? last.rirPlan : rir;
+    const spare = atW.every((s) => isNum(s.rir)) ? Math.min(...atW.map((s) => Number(s.rir) - plan)) : 0;
+    const way = minR - hi + Math.max(0, spare) >= P.wayOver && !big;
     if (way) {
       const capF = steady.length <= 2 ? P.calibrationCap : P.bigStepCap;
       const target = Math.min(loadFor(cap, mid, rir), effW * capF);
@@ -607,7 +662,7 @@ export function adjustNext(exId, set, ctx) {
   if (!dir) return null;
   const effW = effective(E, set.w, S);
   if (!(effW > 0)) return null;
-  const cap = capacityOf(effW, set.r, rir);
+  const cap = capacityOf(effW, set.r, isNum(set.rir) ? Number(set.rir) : rir);
   const mid = Math.round((lo + hi) / 2);
   const v0 = snap(toU(set.w, u), grid, "near");
   const lightV = lightest(E, grid, u);

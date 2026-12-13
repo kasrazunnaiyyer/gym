@@ -2679,3 +2679,18 @@ body.focus #toast {
   background: var(--gold);
   color: #000;
 }
+
+/* Reps left after a set (1.5.0) */
+.rirq {
+  display: grid;
+  gap: 8px;
+}
+.rirq > span {
+  color: var(--muted);
+  font-size: 0.9rem;
+  text-align: center;
+}
+.rirq .seg button {
+  height: 44px;
+  font-size: 1.05rem;
+}

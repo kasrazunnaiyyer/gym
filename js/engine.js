@@ -214,16 +214,34 @@ export function deloadState(history, todayISO, settings = {}, phase = 3) {
 
 // ---------- Rotation ----------
 
-export function nextLiftSessions(history, todayISO, phase, count = 4) {
+// A test is due: the 6th session of the re-entry block (after five full-body sessions), and the
+// first session of the week before each deload, if the last test was 4 or more weeks before.
+export function testDue(history, todayISO, settings = {}) {
+  const S = settingsWithDefaults(settings);
+  const ph = phaseState(history, todayISO, S);
+  const done = lifts(history).filter((r) => r.session === "TEST" && (r.date < todayISO || (r.date === todayISO && isDone(r))));
+  const lastTest = done.length ? done[done.length - 1].date : null;
+  if (ph.phase === 1) {
+    const since = ph.phaseStart || "0000";
+    return ph.count >= PHASES[1].sessionsToAdvance && !(lastTest && lastTest >= since);
+  }
+  if (ph.phase < 3) return false;
+  const week = programWeek(todayISO, S);
+  if ((week + 1) % DELOAD.every !== 0) return false;
+  return !lastTest || dn(todayISO) - dn(lastTest) >= 28;
+}
+
+export function nextLiftSessions(history, todayISO, phase, count = 4, settings = {}) {
   if (phase === 0) return ["INTRO", ...Array(count - 1).fill("FB")];
-  if (phase === 1) return Array(count).fill("FB");
+  const test = phase !== 2 && testDue(history, todayISO, settings);
+  if (phase === 1) return test ? ["TEST", ...Array(count - 1).fill("FB")] : Array(count).fill("FB");
   const past = lifts(history)
     .filter((r) => r.date < todayISO || (r.date === todayISO && isDone(r)))
     .filter((r) => ROTATION.includes(r.session) && plannedShare(r) >= ROTATION_MIN_SHARE);
   const last = past.length ? past[past.length - 1].session : null;
   let i = last ? (ROTATION.indexOf(last) + 1) % ROTATION.length : 0;
-  const out = [];
-  for (let k = 0; k < count; k++) out.push(ROTATION[(i + k) % ROTATION.length]);
+  const out = test ? ["TEST"] : [];
+  for (let k = 0; out.length < count; k++) out.push(ROTATION[(i + k) % ROTATION.length]);
   return out;
 }
 
@@ -352,7 +370,7 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   const intervalsBlockedByRamp = ramp.active && !ramp.tier.intervals;
   const intervalsOK = phase >= 3 && S.intervalsCleared && !intervalsDone && !cg.blocksIntervals && !intervalsBlockedByRamp;
 
-  const upcoming = nextLiftSessions(history, todayISO, phase, 5);
+  const upcoming = nextLiftSessions(history, todayISO, phase, 5, S);
   const liftKinds = upcoming.map((id) => SESSIONS[id].kind);
 
   // Days left to plan: today (unless already trained) to Sunday.
@@ -508,6 +526,7 @@ function setsFor(item, sessionId, phase, ramp, deload) {
 }
 
 export function rirFor(sessionId, phase, ramp, deload) {
+  if (sessionId === "TEST") return { rir: 0, text: "0" };
   if (sessionId === "INTRO" || phase === 0) return { rir: 4, text: "4-5" };
   let rir = PHASES[phase].rir;
   let text = PHASES[phase].rirText || String(rir);
@@ -537,7 +556,7 @@ export function prescribe(sessionId, history, ctx) {
       const id = S.swaps[item.ex] && EXERCISES[S.swaps[item.ex]] ? S.swaps[item.ex] : item.ex;
       const E = exInfo(id);
       const sets = setsFor(item, sessionId, phase, ramp, ctx.deload);
-      const sug = suggestLoad(id, history, item.reps, { ...ctx, ramp, rir, settings: S });
+      const sug = suggestLoad(id, history, item.reps, { ...ctx, ramp, rir, test: !!session.test, settings: S });
       const targets = Array.from({ length: sets }, (_, k) => ({
         w: sug.w,
         r: sug.perSet && sug.perSet[k] !== undefined ? sug.perSet[k] : sug.reps,
@@ -556,7 +575,7 @@ export function prescribe(sessionId, history, ctx) {
         }
       }
       if (E.kind === "compound") firstCompound = false;
-      return { ex: id, base: item.ex, swapped: id !== item.ex, name: E.name, short: E.short, kind: E.kind, load: E.load, unit: E.unit, perSide: E.perSide, sets, reps: item.reps, suggestion: sug, targets, warm };
+      return { ex: id, base: item.ex, note: item.note || undefined, swapped: id !== item.ex, name: E.name, short: E.short, kind: E.kind, load: E.load, unit: E.unit, perSide: E.perSide, sets, reps: item.reps, suggestion: sug, targets, warm };
     });
     blocks.push({ index: bi, type: b.pair ? "pair" : "single", rest: b.rest, optional: !!b.optional, items });
   });
@@ -570,6 +589,7 @@ export function prescribe(sessionId, history, ctx) {
     rir,
     rirText: text,
     note: session.note || null,
+    test: !!session.test,
     warmup: WARMUP[session.kind] || WARMUP.full,
     blocks,
     plannedSets,

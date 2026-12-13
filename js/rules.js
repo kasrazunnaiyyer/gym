@@ -99,6 +99,8 @@ export const PROGRESSION = {
   bigStepCap: 1.1, // a bigger step is at most +10%...
   calibrationCap: 1.25, // ...or +25% in the first two sessions of an exercise, while its weight is still being found
   bestMinReps: 5, // a set counts as a best weight from 5 reps
+  testReps: 10, // a test set aims to fail at about 10 reps: Epley is reliable under about 12 (LeSuer 1997)
+  retestEvery: 8, // weeks: retest in the week before each deload (DELOAD.every)
 };
 
 // A partial session moves the rotation on only if at least this share of its working sets was done.

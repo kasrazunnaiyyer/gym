@@ -147,6 +147,24 @@ export const SESSIONS = {
       },
     ],
   },
+  // Test day (Option A, his pick of 2026-12-13): after the two re-entry weeks, and again in the week
+  // before each deload. One set per main lift to the last clean rep; the app sets the next weights
+  // from it. Machines only to failure; the dumbbell press stops one rep short.
+  TEST: {
+    name: "Test day",
+    focus: "Find your numbers",
+    kind: "full",
+    minutes: 40,
+    test: true,
+    note: "One all-out set per lift after the warm-up sets. Stop at the first rep that fails or loses form.",
+    blocks: [
+      { ex: "leg_press", sets: 1, reps: [6, 15], rest: 180 },
+      { ex: "chest_press", sets: 1, reps: [6, 15], rest: 180 },
+      { ex: "lat_pulldown", sets: 1, reps: [6, 15], rest: 180 },
+      { ex: "seated_cable_row", sets: 1, reps: [6, 15], rest: 180 },
+      { ex: "db_shoulder_press", sets: 1, reps: [6, 15], rest: 180, note: "Dumbbells: stop one rep before you think you would fail, and log 1 rep left." },
+    ],
+  },
   // The very first session: light, about 30 minutes.
   INTRO: {
     name: "First session",
