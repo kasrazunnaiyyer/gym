@@ -4,6 +4,7 @@ import * as E from "./engine.js";
 import * as R from "./rewards.js";
 import * as FX from "./fx.js";
 import * as S from "./store.js";
+import * as CLOUD from "./cloud.js";
 import * as RUN from "./runner.js";
 import * as L from "./load.js";
 import { EXERCISES, GROUPS, METER, ex as exInfo } from "./exercises.js";
@@ -13,7 +14,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.3.1";
+const APP_VERSION = "1.4.0";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -333,7 +334,7 @@ function installCard() {
 
 // Off the PC the log lives only on the phone: a monthly reminder to send the coach a copy.
 function coachNudge() {
-  if (S.sync.remote) return "";
+  if (S.sync.remote || CLOUD.signedIn()) return "";
   const sent = db.seen && db.seen.lastSent;
   const fresh = db.records.filter((r) => r.status === "done" && !r.unlogged && (!sent || (r.updated || "") > sent)).length;
   const days = sent ? (Date.now() - Date.parse(sent)) / 86400000 : Infinity;
@@ -852,6 +853,10 @@ function checksTable() {
 
 function syncLine() {
   const s = S.sync;
+  if (CLOUD.signedIn() && s.status !== "error") {
+    if (s.cloud) return `<span class="sync-dot ok"></span>Saved online${s.last ? ` at ${new Date(s.last).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}. The coach sees it.`;
+    return `<span class="sync-dot"></span>Saved on this phone. It goes online when you have a connection.`;
+  }
   if (s.remote && s.status === "ok") return `<span class="sync-dot ok"></span>Synced with the coach's copy${s.last ? ` at ${new Date(s.last).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}` : ""}`;
   if (s.status === "error") return `<span class="sync-dot err"></span>${esc(s.error || "Sync failed")}`;
   const sent = db.seen && db.seen.lastSent;
@@ -1172,6 +1177,40 @@ function checksSheet() {
   });
 }
 
+// One-time sign-in. Email and password; the first time, "Create account" sends a confirmation email.
+function signInSheet(note = "") {
+  openSheet(`<div class="guide"><h2>Sign in to sync</h2>
+    <p class="muted small">${esc(note || "Once on each phone. After that every change is saved online and the coach sees it.")}</p>
+    <div class="sheet-list">
+      <label class="big-input"><input type="email" autocomplete="email" id="ciMail" value="${esc(CLOUD.email())}"><span>Email</span></label>
+      <label class="big-input"><input type="password" autocomplete="current-password" id="ciPass"><span>Password</span></label>
+    </div>
+    <div class="session-actions"><button class="btn" data-ci="up">Create account</button><button class="btn gold" data-ci="in">Sign in</button></div>
+    <button class="btn block" data-close>Not now</button></div>`);
+  $$("[data-ci]", $("#sheetBody")).forEach((b) =>
+    b.addEventListener("click", async () => {
+      const mail = $("#ciMail").value.trim();
+      const pass = $("#ciPass").value;
+      if (!mail || pass.length < 8) return toast("Email, and a password of at least 8 characters.");
+      $$("[data-ci]", $("#sheetBody")).forEach((x) => (x.disabled = true));
+      try {
+        if (b.dataset.ci === "up") {
+          const inNow = await CLOUD.signUp(mail, pass);
+          if (!inNow) return signInSheet("Account made. Open the email from Supabase, tap its link, then come back and sign in.");
+        } else await CLOUD.signIn(mail, pass);
+        closeSheet();
+        toast("Signed in. Saving your log online.");
+        const merged = await S.pull(() => db);
+        if (merged !== db) db = merged;
+        render();
+      } catch (e) {
+        toast(e.message || "Could not sign in.", null, null, 6000);
+        $$("[data-ci]", $("#sheetBody")).forEach((x) => (x.disabled = false));
+      }
+    }),
+  );
+}
+
 function settingsSheet() {
   const s = E.settingsWithDefaults(settings());
   const raw = settings();
@@ -1201,6 +1240,9 @@ function settingsSheet() {
     </div>
     ${swaps.length ? `<div><h4>Saved swaps</h4><div class="sheet-list">${swaps.map(([a, b]) => `<button class="option" data-unswap="${a}"><b>${esc(EXERCISES[b].short || EXERCISES[b].name)}</b><span>Instead of ${esc(EXERCISES[a].short || EXERCISES[a].name)}. Tap to undo.</span></button>`).join("")}</div></div>` : ""}
     <div><h4>Data</h4><div class="sheet-list">
+      ${CLOUD.signedIn()
+        ? `<button class="option" data-sact="signout"><b>Signed in, syncing</b><span>${esc(CLOUD.email())}. Every change is saved there. Tap to sign out.</span></button>`
+        : `<button class="option" data-sact="signin"><b>Sign in to sync</b><span>Saves every change online so the coach always has it.</span></button>`}
       <button class="option" data-sact="send"><b>Send to coach</b><span>Shares the whole log as one file.</span></button>
       <button class="option" data-sact="erase"><b style="color:var(--bad)">Erase this phone's data</b><span>Deletes the log here. Send it to the coach first.</span></button>
     </div></div>
@@ -1255,6 +1297,16 @@ function settingsSheet() {
   $$("[data-sact]", body).forEach((b) =>
     b.addEventListener("click", async () => {
       if (b.dataset.sact === "send") return sendToCoach();
+      if (b.dataset.sact === "signin") return signInSheet();
+      if (b.dataset.sact === "signout") {
+        const out = await confirmSheet("Sign out?", "The log stays on this phone. New changes stop going online until you sign in again.", "Sign out", "Stay signed in");
+        if (out) {
+          await CLOUD.signOut();
+          render();
+          toast("Signed out.");
+        }
+        return;
+      }
       const yes = await confirmSheet("Erase all data on this phone?", "Every session logged here is deleted. This cannot be undone.", "Erase", "Keep it", true);
       if (yes) {
         S.eraseAll();

@@ -5,6 +5,7 @@
 
 import { PROGRAM_VERSION } from "./program.js";
 import { merge, isLog, sameContent, SCHEMA } from "./merge.js";
+import * as CLOUD from "./cloud.js";
 
 export const KEY = "golden-gym";
 export const nowISO = () => new Date().toISOString();
@@ -78,7 +79,7 @@ export function save(db, { push = true } = {}) {
       setTimeout(() => document.dispatchEvent(new CustomEvent("gym-storage-full")), 0);
     }
   }
-  if (push && sync.remote) {
+  if (push && (sync.remote || CLOUD.signedIn())) {
     clearTimeout(pushTimer);
     pushTimer = setTimeout(() => pushNow(db), 1200);
   }
@@ -115,8 +116,8 @@ export function setSettings(db, patch) {
   save(db);
 }
 
-// ---------- Remote: GOLDEN's local server ----------
-export const sync = { remote: false, status: "local", last: null, error: null };
+// ---------- Remotes: GOLDEN's local server, and the cloud once signed in ----------
+export const sync = { remote: false, cloud: false, status: "local", last: null, error: null };
 const API = "api/gym";
 
 async function fetchJSON(url, opts = {}, ms = 3000) {
@@ -134,6 +135,48 @@ async function fetchJSON(url, opts = {}, ms = 3000) {
 // the merge uses the log as it is when the answer arrives, so an import or a set logged during the
 // wait is kept.
 export async function pull(getDb) {
+  const db = await pullLocal(getDb);
+  if (!CLOUD.signedIn()) return db;
+  return cloudSync(() => (getDb() === db ? db : merge(getDb(), db)), { keepLocal: true });
+}
+
+// The cloud copy: read it, merge it with this phone's log, write the result back only if nobody
+// wrote in between (else read again). The phone's log keeps whatever came from the cloud.
+let cloudSeen = null;
+async function cloudSync(getDb, { keepLocal = false, tries = 3 } = {}) {
+  try {
+    const row = await CLOUD.getDoc();
+    cloudSeen = row ? row.updated_at : null;
+    const db = getDb();
+    const remote = row && isLog(row.doc) ? row.doc : null;
+    const merged = remote ? merge(db, remote) : db;
+    if (keepLocal && remote && !sameContent(merged, db)) save(merged, { push: false });
+    if (!remote || !sameContent(merged, remote)) {
+      const at = await CLOUD.putDoc(merged, cloudSeen, merged.device);
+      if (at === null) {
+        if (tries > 1) return cloudSync(getDb, { keepLocal, tries: tries - 1 });
+        throw new Error("busy");
+      }
+      cloudSeen = at;
+    }
+    sync.cloud = true;
+    if (!sync.storageFull) sync.status = "ok";
+    sync.last = nowISO();
+    sync.error = null;
+    document.dispatchEvent(new CustomEvent("gym-sync"));
+    return keepLocal ? merged : getDb();
+  } catch (e) {
+    sync.cloud = false;
+    if (!sync.storageFull) {
+      sync.status = CLOUD.signedIn() ? "offline" : "local";
+      sync.error = null;
+    }
+    document.dispatchEvent(new CustomEvent("gym-sync"));
+    return getDb();
+  }
+}
+
+async function pullLocal(getDb) {
   // The coach's copy is served only by the PC's local server; a hosted copy of the app keeps the log on the phone.
   if (!["localhost", "127.0.0.1", "[::1]"].includes(location.hostname)) return getDb();
   try {
@@ -162,6 +205,7 @@ export async function pull(getDb) {
 }
 
 export async function pushNow(db) {
+  if (CLOUD.signedIn()) await cloudSync(() => db);
   if (!sync.remote) return;
   try {
     const res = await fetchJSON(API, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(db) }, 8000);
