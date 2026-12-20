@@ -12,6 +12,7 @@ import * as JOURNEY from "./journey.js";
 import * as RUN from "./runner.js";
 import * as L from "./load.js";
 import { renderSessionTargets } from "./muscle-focus.js";
+import { bindAudioGestures } from "./audio-session.js";
 import { EXERCISES, GROUPS, METER, ex as exInfo } from "./exercises.js";
 import { SESSIONS, CARDIO, MOBILITY, TRAVEL, CHECKS, PHASES, PROGRAM_VERSION } from "./program.js";
 import { GAP_TIERS, DELOAD } from "./rules.js";
@@ -19,7 +20,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.13.0";
+const APP_VERSION = "1.13.1";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -1782,10 +1783,10 @@ function settingsSheet() {
       <label class="sound-volume" for="soundVolume"><span>Effects volume</span><output id="soundVolumeValue" for="soundVolume">${FX.soundVolume(raw.soundVolume)}%</output></label>
       <input class="sound-slider" id="soundVolume" type="range" min="0" max="100" step="5" value="${FX.soundVolume(raw.soundVolume)}" ${raw.sound === false ? "disabled" : ""}>
       <div class="sound-previews" role="group" aria-label="Preview sound effects">${[["set", "Set saved"], ["restDone", "Rest over"], ["fanfare", "Session done"]].map(([id, name]) => `<button class="btn" data-sound-preview="${id}" ${raw.sound === false || FX.soundVolume(raw.soundVolume) === 0 ? "disabled" : ""}>${SVG.play}<span>${name}</span></button>`).join("")}</div>
-      <p class="muted small sound-hint">Tap a cue to listen. Your phone volume also applies.</p>
+      <p class="muted small sound-hint">Tap a cue to listen. Use your phone’s media volume. On iPhone, audio may pause music from other apps.</p>
       <div class="reward-previews"><span class="muted small">Try a celebration · preview only</span><div class="sound-previews" role="group" aria-label="Preview celebrations">${[["pr", "New PR"], ["level", "Level up"], ["session", "Workout done"]].map(([id, name]) => `<button class="btn" data-reward-preview="${id}">${name}</button>`).join("")}</div></div>
       ${tog("haptics", "Vibration", "Taps and timer alerts. Not on iPhone.", raw.haptics !== false)}
-      ${tog("voice", "Voice cues", "Warm-up, interval and mobility guidance. Separate from sound effects.", raw.voice !== false)}
+      ${tog("voice", "Coach voice", "Warm-up, interval and mobility guidance. Separate from sound effects.", raw.voice !== false)}
       <label class="sound-volume" for="voiceVolume"><span>Coach volume</span><output id="voiceVolumeValue" for="voiceVolume">${coachLevel}%</output></label>
       <input class="sound-slider" id="voiceVolume" type="range" min="0" max="100" step="5" value="${coachLevel}" ${raw.voice === false ? "disabled" : ""}>
       <button class="btn block" data-coach-preview ${raw.voice === false || coachLevel === 0 ? "disabled" : ""}>${SVG.play} Hear your coach</button>
@@ -1862,7 +1863,7 @@ function settingsSheet() {
       const cur = k === "intervalsCleared" || k === "neckCleared" ? !!now[k] : now[k] !== false; // off until switched on
       if (k === "neckCleared" && !cur) return neckSheet();
       setSettings({ [k]: !cur });
-      // The pointerdown happened while muted. Unlock again after enabling, while
+      // The capture handler ran while muted. Unlock again after enabling, while
       // this click still has the mobile browser's user-gesture permission.
       if (!cur && (k === "sound" || k === "voice")) FX.unlockAudio();
       b.classList.toggle("on", !cur);
@@ -1981,16 +1982,11 @@ document.addEventListener("focusin", RUN.onFocus);
 // The rest timer steps aside while a number box has the keyboard, so it never covers the box.
 document.addEventListener("focusin", (e) => e.target.dataset && e.target.dataset.in && document.body.classList.add("typing"));
 document.addEventListener("focusout", () => document.body.classList.remove("typing"));
-// Sound, voice and the screen-wake lock need a touch after every launch (iOS): the first touch
-// anywhere unlocks them, and keeps the screen on while a session is open.
-addEventListener(
-  "pointerdown",
-  () => {
-    FX.unlockAudio();
-    if (RUN.active()) FX.keepAwake(true);
-  },
-  { capture: true, passive: true },
-);
+// Unlock from a completed tap or key press, before any async action dispatch.
+bindAudioGestures(window, () => {
+  FX.unlockAudio();
+  if (RUN.active()) FX.keepAwake(true);
+});
 addEventListener("storage", (e) => {
   if (e.key === S.KEY && e.newValue) takeIn(S.parseLog(e.newValue));
 });

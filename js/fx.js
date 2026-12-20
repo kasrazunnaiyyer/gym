@@ -1,12 +1,14 @@
 // Sound, haptics, voice and small celebrations for the training flow.
 import { createSoundPlayer, DEFAULT_SOUND_VOLUME, soundVolume } from "./sound.js";
 import { createCoachVoice } from "./coach-voice.js";
+import { createAudioSession } from "./audio-session.js";
 export { soundVolume } from "./sound.js";
 const $ = (s) => document.querySelector(s);
 export const prefs = { sound: true, soundVolume: DEFAULT_SOUND_VOLUME, haptics: true, voice: true, voiceVolume: 85 };
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const player = createSoundPlayer(() => prefs);
 const coach = createCoachVoice(() => prefs);
+const audioSession = createAudioSession(() => prefs);
 export const initVoice = () => coach.init();
 export const voiceStatus = () => coach.status();
 export const stopVoice = () => coach.stop();
@@ -16,9 +18,11 @@ export function setPreferences(next) {
   prefs.soundVolume = soundVolume(prefs.soundVolume);
   player.sync();
   coach.sync();
+  audioSession.sync();
 }
 export const previewSound = (name) => player.play(name, true);
 export function unlockAudio() {
+  audioSession.unlock();
   player.unlock();
   coach.unlock();
 }
@@ -67,7 +71,11 @@ export async function keepAwake(on) {
 }
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && wantLock) keepAwake(true);
-  if (document.visibilityState === "hidden") cancelCelebrations();
+  if (document.visibilityState === "hidden") {
+    cancelCelebrations();
+    coach.stop();
+    audioSession.release();
+  }
 });
 
 // ---------- Particles ----------

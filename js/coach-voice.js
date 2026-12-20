@@ -128,16 +128,18 @@ export function createCoachVoice(getPrefs, environment = {}) {
     const ticket = request, started = now();
     const active = activation();
     const mayResume = active ? active.isActive : now() <= gestureUntil;
+    // Start the context while the tap is still active, before awaiting the voice pack.
+    const c = context();
+    const resumed = c && c.state !== "running" && mayResume ? resume() : Promise.resolve();
     // A delayed fetch/resume must not announce a phase that is already in the past.
     const fresh = () => ticket === request && enabled() && now() - started < 2500;
     await init();
     if (!fresh()) return false;
     const file = clips.get(text);
-    const c = file && context();
     if (!file || !c) return fallback(text);
     if (c.state !== "running") {
       if (!mayResume) return false;
-      await resume();
+      await resumed;
       if (!fresh() || c.state !== "running") return false;
     }
     const decoded = await buffer(file, c);
