@@ -9,6 +9,7 @@ export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&a
 export function imgSrc(id, fallback) {
   const e = EXERCISES[id];
   if (e && !e.noImage) return `img/ex/${id}.webp`;
+  if (e && e.pic) return `img/ex/${e.pic}.webp`; // a close relative's picture
   if (fallback && EXERCISES[fallback] && !EXERCISES[fallback].noImage) return `img/ex/${fallback}.webp`;
   return null;
 }

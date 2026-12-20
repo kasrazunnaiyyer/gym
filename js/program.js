@@ -1,16 +1,17 @@
 // The training program as data: sessions, phases, the week, cardio, mobility, travel.
-// Source: health/training-plan.md, v2 (chosen 2026-12-09). Change the plan there first, then here.
+// Source: health/training-plan.md, v2 (chosen 2026-12-09; the week changed on 2026-12-20: Sunday is a
+// gym day, Thursday the gym is closed). Change the plan there first, then here.
 //
 // Lift blocks: { ex, sets, reps: [lo, hi], rest (seconds after the set), p2 (sets in phase 2),
 //   minPhase (first phase it appears), optional (shown as "if time"), extra (full body only,
 //   left out in phase 1) } or a superset { pair: [itemA, itemB], rest } where each item is
 //   { ex, sets, reps, p2 }.
 
-export const PROGRAM_VERSION = "v2-2026-12-09";
+export const PROGRAM_VERSION = "v2.1-2026-12-20";
 
 export const DATES = {
   intro: "2026-12-12", // the first light session
-  week1: "2026-12-14", // Monday of program week 1; deload weeks count from here
+  week1: "2026-12-13", // Sunday of program week 1; deload weeks count from here
   runWalkFrom: "2026-12-15",
 };
 
@@ -190,11 +191,16 @@ export const PHASES = {
   3: { name: "Full program", rir: 1, rirText: "1-2", label: "Full sets, jumps, intervals" },
 };
 
-// Preferred day type per ISO weekday (1 = Monday), used when the week is on track.
+// His gym is closed on Thursdays: that day never gets a lift or a machine, always easy cardio elsewhere.
+export const CLOSED_DAY = 4;
+
+// Preferred day type per ISO weekday (1 = Monday), used when the week is on track. The training week
+// runs Sunday to Saturday, so Sunday (7) is its first day. Intervals sit on Saturday, the day before
+// an upper-body session (nextLiftSessions starts every week with one).
 export const TEMPLATE = {
-  1: { 1: "LIFT", 2: "EASY", 3: "LIFT", 4: "EASY", 5: "LIFT", 6: "EASY", 7: "REST" },
-  2: { 1: "LIFT", 2: "LIFT", 3: "EASY", 4: "LIFT", 5: "LIFT", 6: "EASY", 7: "REST" },
-  3: { 1: "LIFT", 2: "LIFT", 3: "EASY", 4: "LIFT", 5: "LIFT", 6: "INTERVALS", 7: "REST" },
+  1: { 7: "LIFT", 1: "EASY", 2: "LIFT", 3: "REST", 4: "EASY", 5: "LIFT", 6: "EASY" },
+  2: { 7: "LIFT", 1: "LIFT", 2: "REST", 3: "LIFT", 4: "EASY", 5: "LIFT", 6: "EASY" },
+  3: { 7: "LIFT", 1: "LIFT", 2: "REST", 3: "LIFT", 4: "EASY", 5: "LIFT", 6: "INTERVALS" },
 };
 
 // What a full week holds, by phase.
@@ -251,6 +257,7 @@ export const CARDIO = {
     name: "Easy cardio",
     minutes: { 0: [30, 40], 1: [30, 40], 2: [40, 45], 3: [40, 45] },
     machines: ["bike", "incline_walk", "stair_climber", "cross_trainer", "rower", "swim", "run_walk"],
+    outside: ["brisk_walk", "run_walk", "bicycle", "swim"], // the day the gym is closed
     talk: "Easy means you can talk in full sentences.",
   },
   INTERVALS: {

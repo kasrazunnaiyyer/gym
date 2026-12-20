@@ -1,7 +1,7 @@
 // XP, levels, tiers, weekly streaks and badges. Everything is computed from the log,
 // so it can never drift from what was actually done.
 
-import { dn, isoOf, mondayOf, isDone, workingSets, lifts } from "./engine.js";
+import { dn, isoOf, weekStart, isDone, workingSets, lifts } from "./engine.js";
 import { WEEK_TARGETS } from "./program.js";
 import { EXERCISES } from "./exercises.js";
 
@@ -65,7 +65,7 @@ function weekBuckets(history) {
   const map = new Map();
   for (const r of history) {
     if (!isDone(r) || !["lift", "cardio", "other", "travel"].includes(r.kind)) continue;
-    const w = mondayOf(dn(r.date));
+    const w = weekStart(dn(r.date));
     if (!map.has(w)) map.set(w, { sessions: 0, lifts: 0, cardio: 0, days: new Set() });
     const b = map.get(w);
     if (b.days.has(r.date + r.kind)) continue;
@@ -79,7 +79,7 @@ function weekBuckets(history) {
 
 export function streakState(history, todayISO) {
   const weeks = weekBuckets(history);
-  const thisWeek = mondayOf(dn(todayISO));
+  const thisWeek = weekStart(dn(todayISO));
   const keys = [...weeks.keys()].sort((a, b) => a - b);
   const result = { current: 0, best: 0, freezes: 0, frozenWeeks: [], thisWeek: weeks.get(thisWeek) || { sessions: 0, lifts: 0 }, counted: new Set() };
   if (!keys.length) return result;

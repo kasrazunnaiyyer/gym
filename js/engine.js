@@ -1,7 +1,7 @@
 // The decision engine: given the log and today's date, what is today, and how hard.
 // Pure functions, no DOM, no storage: the app and the coach's report tool both use it.
 
-import { SESSIONS, ROTATION, PHASES, TEMPLATE, WEEK_TARGETS, DATES, CARDIO, WARMUP, warmupFor } from "./program.js";
+import { SESSIONS, ROTATION, PHASES, TEMPLATE, CLOSED_DAY, WEEK_TARGETS, DATES, CARDIO, WARMUP, warmupFor } from "./program.js";
 import { EXERCISES, STEPS, GROUPS, ex as exInfo } from "./exercises.js";
 import { GAP_TIERS, CARDIO_GAP, DELOAD, PROGRESSION, ROTATION_MIN_SHARE } from "./rules.js";
 import * as L from "./load.js";
@@ -16,7 +16,8 @@ export const dn = (iso) => {
 };
 export const isoOf = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
 export const wday = (n) => ((((n + 3) % 7) + 7) % 7) + 1;
-export const mondayOf = (n) => n - (wday(n) - 1);
+// The training week runs Sunday to Saturday: Sunday is its first gym day.
+export const weekStart = (n) => n - (wday(n) % 7);
 export const addDays = (iso, k) => isoOf(dn(iso) + k);
 export function localISO(date = new Date()) {
   const p = (v) => String(v).padStart(2, "0");
@@ -57,7 +58,7 @@ export function settingsWithDefaults(s = {}) {
     intervalsCleared: !!s.intervalsCleared,
     week1: s.week1 || DATES.week1,
     intro: s.intro || DATES.intro,
-    sundayRest: s.sundayRest !== false,
+    thuClosed: s.thuClosed !== false,
     minPhase: s.minPhase || 0,
     swaps: s.swaps || {},
     unit: s.unit === "lb" ? "lb" : "kg",
@@ -80,7 +81,7 @@ export function phaseState(history, todayISO, settings = {}) {
   let count = 0;
   let prev = null;
   let restartedAt = null;
-  let pending = null; // a phase earned mid-week starts on the next Monday, so each week stays one shape
+  let pending = null; // a phase earned mid-week starts on the next Sunday, so each week stays one shape
   const promote = (d) => {
     if (pending && d >= pending.from) {
       phase = pending.phase;
@@ -108,7 +109,7 @@ export function phaseState(history, todayISO, settings = {}) {
     count++;
     const P = PHASES[phase];
     if (!pending && phase < 3 && count >= P.sessionsToAdvance && d - phaseStart >= P.minDays) {
-      pending = { phase: phase + 1, from: mondayOf(d) + 7 };
+      pending = { phase: phase + 1, from: weekStart(d) + 7 };
     }
     prev = d;
   }
@@ -193,7 +194,7 @@ export function cardioGapState(history, todayISO) {
 
 export function programWeek(todayISO, settings = {}) {
   const S = settingsWithDefaults(settings);
-  return Math.floor((mondayOf(dn(todayISO)) - mondayOf(dn(S.week1))) / 7) + 1;
+  return Math.floor((weekStart(dn(todayISO)) - weekStart(dn(S.week1))) / 7) + 1;
 }
 
 export function deloadState(history, todayISO, settings = {}, phase = 3) {
@@ -201,13 +202,13 @@ export function deloadState(history, todayISO, settings = {}, phase = 3) {
   const scheduled = week >= DELOAD.every && week % DELOAD.every === 0;
   if (!scheduled) return { week, deload: false, scheduled: false };
   if (phase < 3) return { week, deload: false, scheduled: true, skipped: "ramp" };
-  // Judge from the Monday of the deload week so the answer holds all week.
-  const mon = mondayOf(dn(todayISO));
-  const days = uniqueDays(lifts(history)).map(dn).filter((d) => d < mon);
-  const from = mon - DELOAD.lookback;
+  // Judge from the first day of the deload week so the answer holds all week.
+  const from0 = weekStart(dn(todayISO));
+  const days = uniqueDays(lifts(history)).map(dn).filter((d) => d < from0);
+  const from = from0 - DELOAD.lookback;
   let longest = 0;
   for (let i = 1; i < days.length; i++) if (days[i] >= from) longest = Math.max(longest, days[i] - days[i - 1]);
-  if (days.length) longest = Math.max(longest, mon - days[days.length - 1]);
+  if (days.length) longest = Math.max(longest, from0 - days[days.length - 1]);
   if (longest >= DELOAD.skipIfBreak) return { week, deload: false, scheduled: true, skipped: "break" };
   return { week, deload: true, scheduled: true };
 }
@@ -215,7 +216,7 @@ export function deloadState(history, todayISO, settings = {}, phase = 3) {
 // ---------- Rotation ----------
 
 // A test is due: the 6th session of the re-entry block (after five full-body sessions), and the
-// first session of the week before each deload, if the last test was 4 or more weeks before.
+// first session of the week before each deload, if the last test was in a week 4 or more weeks before.
 export function testDue(history, todayISO, settings = {}) {
   const S = settingsWithDefaults(settings);
   const ph = phaseState(history, todayISO, S);
@@ -228,8 +229,14 @@ export function testDue(history, todayISO, settings = {}) {
   if (ph.phase < 3) return false;
   const week = programWeek(todayISO, S);
   if ((week + 1) % DELOAD.every !== 0) return false;
-  return !lastTest || dn(todayISO) - dn(lastTest) >= 28;
+  return !lastTest || weekStart(dn(todayISO)) - weekStart(dn(lastTest)) >= 28;
 }
+
+// Upper and lower alternate, and every week starts with an upper session, so the hard intervals on
+// Saturday never land the day before legs. Of each pair (Upper A/B, Lower A/B) the one not done last
+// comes next. On track that is Upper A, Lower A, Upper B, Lower B; after a week with a missed session
+// nothing is skipped for good, the next week just picks the other one of the pair.
+const PAIRS = { upper: ROTATION.filter((id) => SESSIONS[id].kind === "upper"), lower: ROTATION.filter((id) => SESSIONS[id].kind === "lower") };
 
 export function nextLiftSessions(history, todayISO, phase, count = 4, settings = {}) {
   if (phase === 0) return ["INTRO", ...Array(count - 1).fill("FB")];
@@ -238,10 +245,17 @@ export function nextLiftSessions(history, todayISO, phase, count = 4, settings =
   const past = lifts(history)
     .filter((r) => r.date < todayISO || (r.date === todayISO && isDone(r)))
     .filter((r) => ROTATION.includes(r.session) && plannedShare(r) >= ROTATION_MIN_SHARE);
-  const last = past.length ? past[past.length - 1].session : null;
-  let i = last ? (ROTATION.indexOf(last) + 1) % ROTATION.length : 0;
+  const last = past[past.length - 1];
+  const lastOf = (kind) => (past.filter((r) => PAIRS[kind].includes(r.session)).pop() || {}).session;
+  const prev = { upper: lastOf("upper"), lower: lastOf("lower") };
+  const inWeek = last && dn(last.date) >= weekStart(dn(todayISO));
+  let kind = inWeek && SESSIONS[last.session].kind === "upper" ? "lower" : "upper";
   const out = test ? ["TEST"] : [];
-  for (let k = 0; out.length < count; k++) out.push(ROTATION[(i + k) % ROTATION.length]);
+  while (out.length < count) {
+    prev[kind] = PAIRS[kind].find((id) => id !== prev[kind]);
+    out.push(prev[kind]);
+    kind = kind === "upper" ? "lower" : "upper";
+  }
   return out;
 }
 
@@ -262,6 +276,7 @@ export function dayRecord(history, iso) {
 
 export function planDays(opts) {
   const { days, liftsNeed, cardioNeed, maxRun, prevRun, intervalsOK, template, liftKinds } = opts;
+  const endsWeek = days.length > 0 && days[days.length - 1].wd === 6;
   const n = days.length;
   let best = null;
   let bestScore = -Infinity;
@@ -296,6 +311,9 @@ export function planDays(opts) {
       if (t === "REST" && want === "REST") s += 0.5;
     }
     if (I > 1) s -= 50;
+    // Lifting on both Friday and Saturday costs the coming Sunday (never three days in a row), and
+    // then every week after it. One lift fewer this week keeps Sunday.
+    if (maxRun >= 2 && endsWeek && cur[n - 1] === "LIFT" && (n > 1 ? cur[n - 2] === "LIFT" : prevRun > 0)) s -= 12;
     return s;
   }
   function rec(k, run) {
@@ -310,7 +328,6 @@ export function planDays(opts) {
     const d = days[k];
     let options;
     if (d.forced) options = [d.forced];
-    else if (!d.available) options = ["REST"];
     else options = ["LIFT", "EASY", ...(intervalsOK ? ["INTERVALS"] : []), "REST"];
     for (const t of options) {
       if (t === "LIFT" && run >= maxRun && !d.forced) continue;
@@ -323,7 +340,7 @@ export function planDays(opts) {
 }
 
 // ---------- Today ----------
-// day: today's own choices { shortSleep, trainSunday, choice: 'rest'|'cardio'|'lift'|'express'|'travel'|'fullbody' }
+// day: today's own choices { shortSleep, choice: 'rest'|'cardio'|'lift'|'express'|'travel'|'fullbody' }
 
 export function planToday(history, todayISO, settings = {}, day = {}) {
   const S = settingsWithDefaults(settings);
@@ -334,7 +351,7 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   const ramp = rampState(history, todayISO);
   const del = deloadState(history, todayISO, S, phase);
   const cg = cardioGapState(history, todayISO);
-  const mon = mondayOf(t);
+  const wk = weekStart(t);
 
   // Pre-start: before the intro date with nothing logged (unless he chose to start now).
   if (phase === 0 && todayISO < S.intro && !ph.totalLifts && !day.choice) {
@@ -343,7 +360,7 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
       phase,
       pre: true,
       today: { type: "PRE", title: "Not yet", reasons: [`The program starts on ${pretty(S.intro)} with a light 30-minute session.`] },
-      week: weekStrip(history, todayISO, dn(S.intro) <= mon + 6 ? [{ date: S.intro, type: "LIFT", session: "INTRO" }] : [], mon),
+      week: weekStrip(history, todayISO, dn(S.intro) <= wk + 6 ? [{ date: S.intro, type: "LIFT", session: "INTRO" }] : [], wk),
       ramp,
       deload: del,
       programWeek: programWeek(todayISO, S),
@@ -354,7 +371,7 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   const introWeek = phase === 0 || programWeek(todayISO, S) <= 0;
   const targets = introWeek ? { lifts: 1, cardio: 0 } : WEEK_TARGETS[Math.max(1, phase)];
   const past = [];
-  for (let d = mon; d < t; d++) past.push(dayRecord(history, isoOf(d)));
+  for (let d = wk; d < t; d++) past.push(dayRecord(history, isoOf(d)));
   const liftsDone = past.filter((p) => p && (p.type === "LIFT" || p.type === "TRAVEL")).length;
   const cardioDone = past.filter((p) => p && ["EASY", "INTERVALS", "OTHER"].includes(p.type)).length;
   const todayRec = dayRecord(history, todayISO);
@@ -373,7 +390,7 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   const upcoming = nextLiftSessions(history, todayISO, phase, 5, S);
   const liftKinds = upcoming.map((id) => SESSIONS[id].kind);
 
-  // Days left to plan: today (unless already trained) to Sunday.
+  // Days left to plan: today (unless already trained) to Saturday.
   const trainedToday = todayRec && (todayRec.type === "LIFT" || todayRec.type === "TRAVEL");
   const liftsNeed = Math.max(0, targets.lifts - liftsDone - (trainedToday ? 1 : 0));
   const cardioNeed = Math.max(0, targets.cardio - cardioDone - (todayRec && ["EASY", "INTERVALS", "OTHER"].includes(todayRec.type) ? 1 : 0));
@@ -382,15 +399,12 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   const choiceForced = { rest: "REST", cardio: "EASY", lift: "LIFT", express: "LIFT", travel: "LIFT", fullbody: "LIFT" }[day.choice] || null;
   function runPlan(forcedToday) {
     const days = [];
-    for (let d = startDay; d <= mon + 6; d++) {
+    for (let d = startDay; d <= wk + 6; d++) {
       const wd = wday(d);
-      let available = !(wd === 7 && S.sundayRest);
-      let forced = null;
-      if (d === t) {
-        if (wd === 7 && day.trainSunday) available = true;
-        forced = forcedToday;
-      }
-      days.push({ dn: d, wd, available, forced });
+      // The gym is closed that day: easy cardio somewhere else, whatever the week still needs.
+      let forced = wd === CLOSED_DAY && S.thuClosed && !introWeek ? "EASY" : null;
+      if (d === t && forcedToday) forced = forcedToday;
+      days.push({ dn: d, wd, forced });
     }
     const plan = days.length
       ? planDays({ days, liftsNeed, cardioNeed, maxRun, prevRun: todayRec ? (trainedToday ? prevRun + 1 : 0) : prevRun, intervalsOK, template: tpl, liftKinds })
@@ -437,7 +451,13 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
       else if (cg.blocksIntervals) reasons.push("After a cardio break the first two sessions are easy.");
       else if (intervalsBlockedByRamp) reasons.push("No intervals during the ramp after a long break.");
     }
-    if (today.type === "REST" && wd !== 7 && liftsNeed === 0 && cardioNeed === 0) reasons.push("The week's sessions are done. Walk, rest, or do the mobility flow.");
+    const ran = day.choice || day.shortSleep ? 0 : prevRun;
+    if (today.type !== "LIFT" && tpl[wd] === "LIFT" && liftsNeed > 0 && ran >= maxRun) {
+      const nextLift = planned.find((x) => x.type === "LIFT");
+      reasons.push(`${maxRun > 1 ? "You lifted the last two days" : "You lifted yesterday"}, so the muscles get a day.${nextLift ? ` The next lift is ${dn(nextLift.date) === t + 1 ? "tomorrow" : `on ${pretty(nextLift.date).split(" ")[0]}`}.` : ""}`);
+    }
+    if (today.type === "EASY" && wd === CLOSED_DAY && S.thuClosed && !day.choice) reasons.push("The gym is closed on Thursdays: walk, run-walk, cycle or swim.");
+    if (today.type === "REST" && liftsNeed === 0 && cardioNeed === 0) reasons.push("The week's sessions are done. Walk, rest, or do the mobility flow.");
     if (del.deload && today.type === "LIFT") reasons.push("Deload week: half the sets at 3 reps in reserve. Record the three check numbers this week.");
   }
 
@@ -454,7 +474,7 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
     cardioDone: cardioDone + (todayRec && ["EASY", "INTERVALS", "OTHER"].includes(todayRec.type) ? 1 : 0),
     today: { ...today, reasons },
     upcoming,
-    week: weekStrip(history, todayISO, planned, mon, todayRec ? null : today),
+    week: weekStrip(history, todayISO, planned, wk, todayRec ? null : today),
     intervalsOK,
   };
 }
@@ -482,10 +502,10 @@ export function projectPlan(history, fromISO, settings, days = 28, firstDay = {}
   return out;
 }
 
-function weekStrip(history, todayISO, planned, mon, todayOverride) {
+function weekStrip(history, todayISO, planned, wk, todayOverride) {
   const t = dn(todayISO);
   const out = [];
-  for (let d = mon; d <= mon + 6; d++) {
+  for (let d = wk; d <= wk + 6; d++) {
     const iso = isoOf(d);
     const rec = dayRecord(history, iso);
     const p = planned.find((x) => x.date === iso);
@@ -599,12 +619,15 @@ export function prescribe(sessionId, history, ctx) {
   };
 }
 
+export const gymClosed = (iso, settings = {}) => settings.thuClosed !== false && wday(dn(iso)) === CLOSED_DAY;
+
 export function cardioFor(type, phase, todayISO, settings = {}) {
   const S = settingsWithDefaults(settings);
   if (type === "INTERVALS") return { mode: "intervals", ...CARDIO.INTERVALS, minutes: Math.round(CARDIO.INTERVALS.steps.reduce((s, x) => s + x.sec, 0) / 60) };
   const [lo, hi] = CARDIO.EASY.minutes[phase] || CARDIO.EASY.minutes[2];
-  const machines = CARDIO.EASY.machines.filter((m) => m !== "run_walk" || todayISO >= DATES.runWalkFrom);
-  return { mode: "easy", name: CARDIO.EASY.name, minutes: hi, range: [lo, hi], machines, talk: CARDIO.EASY.talk, hr: hrZones(S) };
+  const outside = gymClosed(todayISO, S);
+  const machines = (outside ? CARDIO.EASY.outside : CARDIO.EASY.machines).filter((m) => m !== "run_walk" || todayISO >= DATES.runWalkFrom);
+  return { mode: "easy", outside, name: CARDIO.EASY.name, minutes: hi, range: [lo, hi], machines, talk: CARDIO.EASY.talk, hr: hrZones(S) };
 }
 
 export function hrZones(settings = {}) {
@@ -635,12 +658,12 @@ export function weekTargets(phase, deload, settings = {}) {
 }
 
 export function weekDone(history, todayISO) {
-  const mon = isoOf(mondayOf(dn(todayISO)));
-  const sun = addDays(mon, 6);
+  const first = isoOf(weekStart(dn(todayISO)));
+  const end = addDays(first, 6);
   const out = {};
   for (const r of history) {
     if (!isDone(r) && r.status !== "active") continue;
-    if (r.date < mon || r.date > sun || !(r.kind === "lift" || r.kind === "travel")) continue;
+    if (r.date < first || r.date > end || !(r.kind === "lift" || r.kind === "travel")) continue;
     for (const s of workingSets(r)) {
       const g = EXERCISES[s.ex] && EXERCISES[s.ex].group;
       if (GROUPS[g]) out[g] = (out[g] || 0) + 1;

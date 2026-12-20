@@ -1593,7 +1593,7 @@ export function renderCardio(rec) {
   if (rec.ui.picking) {
     return `<section class="screen">${top}
       <div class="card" style="display:grid;gap:14px">
-        <div class="eyebrow">Pick a machine</div>
+        <div class="eyebrow">${info.outside ? "No gym today" : "Pick a machine"}</div>
         <h2 class="card-title">${intervals ? "Bike, rower or incline walk" : `Any of these, ${rec.target} minutes`}</h2>
         <div class="machines">${info.machines.map((m) => `<button class="machine" data-act="pick-machine" data-m="${m}">${thumb(m)}${esc(exInfo(m).short || exInfo(m).name)}</button>`).join("")}</div>
         <p class="muted small" style="margin:0">${esc(info.talk)}</p>
