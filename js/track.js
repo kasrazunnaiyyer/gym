@@ -99,6 +99,33 @@ export function target(menu, lifting) {
   return { kcal: lifting && t.lift > 0 ? t.lift : t.rest, p: t.p > 0 ? t.p : null };
 }
 
+// A small weekly correction around the coach's base plan, never an accumulating deficit.
+// Sparse or incomplete logs cannot establish intake or a plateau. Medical restrictions disable cuts.
+export function adaptiveTarget(menu, lifting, records, settings, today, recovery = {}) {
+  const base = target(menu, lifting);
+  if (!base) return null;
+  const end = dnOf(today) - new Date(`${today}T12:00:00Z`).getUTCDay();
+  const start = end - 28;
+  const pts = [...new Map(weights(settings).filter(p => dnOf(p.d) >= start && dnOf(p.d) < end && (!settings.bodyPlan?.from || p.d >= settings.bodyPlan.from)).map(p => [p.d,p])).values()];
+  const noChange = note => ({ ...base, adjustment: 0, note });
+  if (pts.length < 4 || dnOf(pts.at(-1).d) - dnOf(pts[0].d) < 20 || end - dnOf(pts.at(-1).d) > 8)
+    return noChange("Keep your current food target. Log weight consistently for at least three weeks; one change on the scale does not justify a calorie adjustment.");
+  const food = records.filter(r => isFood(r) && dnOf(r.date) >= end - 14 && dnOf(r.date) < end);
+  const fullDays = [...new Set(food.map(r => r.date))].filter(d => {
+    const list = food.filter(r => r.date === d);
+    return ["breakfast", "lunch", "dinner"].every(m => list.some(r => r.meal === m)) && !list.some(r => r.rough) && totals(list).kcal >= menu.targets.rest * 0.85 && totals(list).kcal <= Math.max(menu.targets.rest, menu.targets.lift || 0) * 1.15;
+  }).length;
+  if (fullDays < 10) return noChange("Keep the food target. Log complete days including snacks and drinks before the app adjusts calories; missing meals cannot establish a plateau.");
+  const rate = pace(pts, null, isoOf(end));
+  const kg = pts.at(-1).v;
+  const goal = settings.bodyPlan?.weights?.at(-1)?.kg;
+  if (!Number.isFinite(rate) || !(goal > 0 && goal < kg)) return noChange("Keep the current target. A new weight goal needs a nutrition review.");
+  let adjustment = rate < -kg * 0.0075 ? 100 : rate > -kg * 0.001 && kg > goal + 1 ? -100 : 0;
+  if (adjustment < 0 && (recovery.restricted || recovery.fatigue?.active || recovery.easyOnly || base.kcal < 1900))
+    return noChange("Keep calories steady while recovery or medical guidance needs attention. Do not deepen the deficit to force the scale down.");
+  return { ...base, kcal: base.kcal + adjustment, adjustment, note: adjustment ? `${adjustment > 0 ? "Added" : "Reduced"} 100 kcal from the base target for this week, using several weeks of weight and food logs. Protein stays unchanged. Repeated rapid loss, weakness or declining performance needs a nutrition review.` : "Your recent trend supports keeping the current food target. Protein stays steady to support training." };
+}
+
 export function fromMenu(item, section, iso, now, id) {
   const rec = { id, kind: "food", status: "logged", date: iso, t: now, meal: section, key: item.key, name: item.name, kcal: item.kcal, p: item.p, qty: 1 };
   if (Array.isArray(item.inc) && item.inc.length) rec.inc = item.inc.map((x) => ({ ...x }));

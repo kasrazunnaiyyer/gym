@@ -95,21 +95,21 @@ export const PROGRESSION = {
   prMargin: 0.02, // an estimated-max record beats the old one by 2%: a true max varies about 2% day to day (Amdi 2026)
   wayOver: 3, // reps past the top of the range that mean the weight was far too light
   farLeft: 4, // the "4 or more left" button: a floor, not a count
-  farBonus: 4, // what it counts as on top: people that far from failure undercount by 4 to 5 reps (Zourdos 2021)
+  farBonus: 0, // 4+ is a floor; population-average estimation error is not an individual correction
   likeMin: 0.8, // a first guess from his other lifts: at least 0.8x and at most 1.5x the body-weight guess,
   likeMax: 1.5,
   likeAssist: 1.25, // and at most 1.25x on assisted pull-ups, where too little help stops the set
   bigJump: 0.15, // a next step over 15% of the load is a big jump (light dumbbells, cable stacks)
   bigJumpExtra: 2, // before a big jump: the top of the range plus 2 on every set
   bigStepCap: 1.1, // a bigger step is at most +10%...
-  calibrationCap: 1.25, // ...or +25% in the first two sessions of an exercise, while its weight is still being found
+  calibrationCap: 1.1, // initial calibration is also capped at 10%, subject to the real equipment step
   bestMinReps: 5, // a set counts as a best weight from 5 reps
   testReps: 10, // a test set aims to fail at about 10 reps: Epley is reliable under about 12 (LeSuer 1997)
   retestEvery: 8, // weeks: retest in the week before each deload (DELOAD.every)
 };
 
 // A partial session moves the rotation on only if at least this share of its working sets was done.
-export const ROTATION_MIN_SHARE = 0.5;
+export const ROTATION_MIN_SHARE = 0.75;
 
 // Sleep: under this many hours, a lifting day becomes easy cardio.
 export const SHORT_SLEEP_HOURS = 6;

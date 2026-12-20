@@ -233,10 +233,8 @@ export const e1rm = (w, r) => (r <= 1 ? w : w * (1 + r / 30)); // Epley
 // What a set says he can do: Epley on the reps done plus the reps he had left (past about 30 the
 // formula means little, so it stops there).
 const capacityOf = (eff, reps, rir) => eff * (1 + Math.min(Math.max(0, reps + rir), 30) / 30);
-// The reps he said were left. The last button is "4 or more", a floor: the farther from failure, the
-// more people undercount (by 3.7 reps at a called 3 left, 5.2 at a called 5; Zourdos 2021). His own
-// sets of 2026-12-19 agree: after a "4+" his next, heavier set showed 7 or more had been left.
-const leftOf = (s, asked) => (isNum(s.rir) ? Number(s.rir) + (Number(s.rir) >= P.farLeft ? P.farBonus : 0) : asked);
+// "4+" is a lower bound, not eight. Missing effort is unknown, not proof of spare capacity.
+const leftOf = (s, asked) => (isNum(s.rir) ? clamp(Number(s.rir), 0, 4) : asked);
 const repsAt = (cap, eff, rir) => (eff > 0 ? 30 * (cap / eff - 1) - rir : 99);
 const loadFor = (cap, reps, rir) => cap / (1 + (reps + rir) / 30);
 
@@ -245,7 +243,7 @@ const loadFor = (cap, reps, rir) => cap / (1 + (reps + rir) / 30);
 // What the app planned for an exercise in a session (saved with the record): weight and rep range.
 function planOf(r, exId) {
   const p = (r.planned || []).find((x) => x && x.ex === exId);
-  return { w: p && isNum(p.w) ? Number(p.w) : null, rng: p && Array.isArray(p.reps) ? p.reps : null };
+  return { w: p && isNum(p.w) ? Number(p.w) : null, rng: p && Array.isArray(p.reps) ? p.reps : null, sets: p?.sets || null };
 }
 
 const byTime = (a, b) => (a.date === b.date ? String(a.start || "").localeCompare(String(b.start || "")) : a.date < b.date ? -1 : 1);
@@ -256,7 +254,7 @@ export function exerciseHistory(history, exId, beforeISO = "9999-12-31") {
     .filter((r) => r && r.status === "done" && r.kind === "lift" && r.date < beforeISO)
     .sort(byTime)
     .reverse()
-    .map((r) => ({ date: r.date, id: r.id, test: r.session === "TEST", rirPlan: parseInt(r.rir, 10), deload: !!r.deload, ramp: !!r.ramp, rampTier: (r.ramp && r.ramp.tier) || null, plan: planOf(r, exId), sets: (r.sets || []).filter((s) => s && s.done && !s.warm && s.ex === exId) }))
+    .map((r) => ({ date: r.date, id: r.id, test: r.session === "TEST", rirPlan: parseInt(r.rir, 10), deload: !!r.deload, recovery: !!r.recovery || !!(r.planned || []).find(p => p.ex === exId)?.hold, ramp: !!r.ramp, rampTier: (r.ramp && r.ramp.tier) || null, plan: planOf(r, exId), sets: (r.sets || []).filter((s) => s && s.done && !s.warm && s.ex === exId) }))
     .filter((x) => x.sets.length);
 }
 
@@ -426,7 +424,7 @@ export function likeFactor(exId, history, S, beforeISO) {
 //   - Same weight until every set reaches the top of the range, then one step up. Adding reps and
 //     adding weight build muscle about equally (Plotkin 2022).
 //   - Well past the top (3+ reps), a bigger step sized from what the set showed (Epley with the reps
-//     he had left), at most +10%, or +25% in his first two sessions on it while the weight is found.
+//     he had left), at most +10% during initial calibration too.
 //   - A next step that is a big jump for a light weight (over 15%: 6 to 8 kg dumbbells): first 2
 //     reps past the top. The new weight often lands a little under the range at first.
 //   - The first set at the top two sessions running, the others within 2 reps of it: one step up.
@@ -451,8 +449,8 @@ const amt = (n, uw) => (uw === "m" ? `${n} m` : uw === "sec" ? `${n} s` : `${n} 
 const oneMore = (uw) => (uw === "reps" ? "one more rep" : "a little more");
 
 const WHY = {
-  test: (n) => `Test set: a weight you should fail at after about ${n} reps. Go until a rep fails with good form, then log every rep you did.`,
-  fromTest: (iso, set, mid, rir) => `From your test on ${dayTxt(iso)} (${set} to failure): the weight for about ${mid} reps with ${rir} left.`,
+  test: (n) => `Check-in set: aim for about ${n} clean reps, stopping with 2 left. Stop sooner if form changes or anything hurts.`,
+  fromTest: (iso, set, mid, rir) => `From your check-in on ${dayTxt(iso)} (${set}): an estimate for about ${mid} reps with ${rir} left.`,
   guess: "First time. A light guess from your body weight: lift what feels right and log it.",
   like: (ids) => `First time. Worked out from your ${ids.map((id) => (exInfo(id).short || exInfo(id).name).toLowerCase().replace(/^db /, "dumbbell ")).join(" and ")}, on the light side: lift what feels right and log it.`,
   first: "First time: find a number of reps that feels right.",
@@ -509,11 +507,13 @@ export function recommend(exId, history, rng, ctx) {
   const past = exerciseHistory(history, exId, ctx.todayISO);
   if (!past.length) {
     const like = weighted ? likeFactor(exId, history, S, ctx.todayISO) : null;
-    const g = weighted ? startGuess(exId, S, grid, u, like ? like.f : 1) : null;
+    const guess = weighted ? startGuess(exId, S, grid, u, like ? like.f : 1) : null;
+    const reduced = guess !== null ? fromEffective(E, effective(E, guess, S) * 0.7, S) : null;
+    const g = ctx.hold && reduced !== null ? fromU(Math.max(assist ? 0 : lightest(E, grid, u), snap(toU(reduced, u), grid, assist ? "up" : "down")), u) : guess;
     return out({ w: g, reps: g !== null ? hi : lo, basis: "new", guess: g !== null, like: g !== null && like ? like.from : undefined, why: g === null ? E.firstWhy || WHY.first : like ? WHY.like(like.from) : WHY.guess });
   }
   // A deload session repeats the weights with reps left in reserve on purpose: progression reads past it.
-  const normal = past.filter((p) => !p.deload);
+  const normal = past.filter((p) => !p.deload && !p.recovery);
   const last = normal[0] || past[0];
   const mw = (p) => mainWeight(p.sets, { ref: p.plan.w, rng: p.plan.rng || rng });
   const W = mw(last);
@@ -530,6 +530,11 @@ export function recommend(exId, history, rng, ctx) {
   const at = (p) => p.sets.filter((s) => sameW(s.w, W));
   const atW = at(last);
   const repsW = atW.map((s) => s.r || 0);
+
+  if (ctx.hold && weighted && step) {
+    const v = onGrid(fromEffective(E, effective(E, W, S) * 0.9, S));
+    return out({ w: fromU(v, u), reps: lo, basis: "recovery", why: "Lighter work today. Keep the requested reps in reserve; no weight increase to earn." });
+  }
 
   // ---- After a break: a share of the weights from before it, on the effective load ----
   // During the ramp, the share for this session of it. An exercise not done since an earlier break
@@ -567,6 +572,9 @@ export function recommend(exId, history, rng, ctx) {
     }
   }
   if (!weighted || !step) {
+    const known = last.sets.every(s => isNum(s.rir));
+    const hard = last.sets.some(s => isNum(s.rir) && Number(s.rir) < rir);
+    if (ctx.hold || !known || hard) return out({ w: Wn, reps: Math.max(lo, Math.min(hi, (lastReps[0] || lo) - (hard ? 2 : 0))), basis: "repeat", why: "Keep the movement controlled and leave the requested reps in reserve. Record effort before progressing." });
     const allTop = lastReps.every((r) => r >= hi);
     return out({ w: Wn, reps: allTop ? hi : Math.min(hi, (lastReps[0] || lo) + 1), perSet: lastReps.map((r) => Math.min(hi, r + 1)), basis: allTop ? "top" : "repeat", why: allTop ? WHY.top : WHY.repeat(uw) });
   }
@@ -584,40 +592,54 @@ export function recommend(exId, history, rng, ctx) {
   const cap = Math.max(...atW.map((s) => capacityOf(effW, s.r || 0, left(s, last))));
 
   // ---- Test day (Option A, his pick of 2026-12-13) ----
-  // The test set: the weight he should fail at after about 10 reps, from his best estimate so far
-  // (Epley on the reps done plus the reps he had left). Not above +25% of the last weight at once.
+  // The controlled check-in: an estimated weight for about 10 reps with two left
+  // (Epley on the reps done plus the reps he had left). Not above +10% of the last effective load.
   if (ctx.test && canHarderW(assist, v0)) {
-    // The nearest weight, not the easier one: the set ends at failure anyway, and rounding down a
-    // whole plate would turn a 10-rep test into a 15-rep one.
-    const target = Math.min(loadFor(cap, P.testReps, 0), effW * P.calibrationCap);
-    const v = onGrid(fromEffective(E, target, S), "near");
-    const est = Math.round(repsAt(cap, effective(E, fromU(v, u), S), 0) * 10) / 10;
+    // Round toward easier; this estimate is not permission to attempt failure.
+    const target = Math.min(loadFor(cap, P.testReps, 2), effW * (atW.every(s => isNum(s.rir) && Number(s.rir) >= 2) ? 1.1 : 1));
+    const v = onGrid(fromEffective(E, target, S));
+    const est = Math.round(repsAt(cap, effective(E, fromU(v, u), S), 2) * 10) / 10;
     return out({ w: fromU(v, u), reps: clamp(Math.round(est), lo, hi), est, basis: "test", why: WHY.test(P.testReps) });
   }
   // The first session after a test: the weight for the middle of the range with today's reps left,
-  // from the test set alone (it went to failure, so it is the truest number there is).
-  if (last.test && !ctx.test) {
+  // from its recorded reps and effort, with a conservative increase cap.
+  if (last.test && !ctx.test && last.sets.every(s => isNum(s.rir))) {
     const capT = Math.max(...last.sets.map((s) => capacityOf(effective(E, s.w, S), s.r || 0, isNum(s.rir) ? Number(s.rir) : 0)));
-    const v = onGrid(fromEffective(E, loadFor(capT, mid, rir), S));
+    const safeCap = last.sets.every(s => Number(s.rir) >= rir) ? effW * 1.1 : effW;
+    const v = onGrid(fromEffective(E, Math.min(loadFor(capT, mid, rir), safeCap), S));
     const est = repsAt(capT, effective(E, fromU(v, u), S), rir);
     const best = last.sets.reduce((a, s) => (!a || capacityOf(effective(E, s.w, S), s.r || 0, 0) > capacityOf(effective(E, a.w, S), a.r || 0, 0) ? s : a), null);
     const setTxt = `${wText(exId, best.w, best.u === "lb" ? "lb" : "kg", S)} × ${best.r}`;
     return out({ w: fromU(v, u), reps: clamp(Math.round(est), lo, hi), est: Math.round(est * 10) / 10, basis: "fromTest", from: W, why: WHY.fromTest(last.date, setTxt, mid, rir) });
   }
-  const steady = past.filter((p) => !p.deload && !p.ramp);
+  const steady = past.filter((p) => !p.deload && !p.ramp && !p.recovery);
   const canHarder = !assist || v0 > EPS;
   const jump = canHarder && effW > 0 ? Math.abs(effV(harder(1)) - effW) / effW : 0;
   const big = jump > P.bigJump;
-  const need = hi + (big ? P.bigJumpExtra : 0);
+  const bridge = Math.ceil((lo + rir + 30) * effV(harder(1)) / effW - 30 - rir);
+  const need = uw === "reps" ? Math.min(30, Math.max(hi + (big ? P.bigJumpExtra : 0), bridge)) : hi;
   // The reps expected at a weight, from what the last sets showed. The target shown is at least the
   // bottom of the range (a lower number anchors him low); the estimate itself goes with it (est), so
   // the next-set check does not call a planned step too heavy when it lands where it was expected.
   const estAt = (v) => Math.round(repsAt(cap, effV(v), rir) * 10) / 10;
   const predicted = (v) => clamp(Math.round(estAt(v)), lo, hi);
+  const expectedSets = Math.max(2, last.plan.sets || 0);
+  const complete = atW.length >= expectedSets;
+  const effortKnown = atW.every(s => isNum(s.rir));
+  const effortOK = effortKnown && atW.every(s => Number(s.rir) >= rir);
+  const tooHard = atW.some(s => isNum(s.rir) && Number(s.rir) < rir);
+  if (tooHard) {
+    // Actual effort wins over a rep target. Never raise a load after grinding to reach the top.
+    const conservative = Math.min(...atW.filter(s => isNum(s.rir)).map(s => capacityOf(effW, s.r, Number(s.rir))));
+    const v = onGrid(fromEffective(E, loadFor(conservative, lo, rir), S));
+    const next = effV(v) < effW ? v : v0;
+    return out({ w: fromU(next, u), reps: lo, basis: "effort", from: W, why: `Last time was closer to failure than planned. Leave ${rir} clean reps this time; add weight only after comfortable, complete sets.` });
+  }
+  const canProgress = complete && effortOK && !ctx.hold && !last.recovery;
 
   // Every set at the top (2 past it before a big jump): up.
   if (minR >= hi && !canHarder) return out({ w: Wn, reps: hi, basis: "top", why: WHY.unassisted });
-  if (minR >= need) {
+  if (minR >= need && canProgress) {
     let k = 1;
     // Far past the top, or at the top with many more reps left than the session asked for (his own
     // count after each set): a bigger step, sized from what the sets showed.
@@ -630,6 +652,7 @@ export function recommend(exId, history, rng, ctx) {
       while (k < 40 && (!assist || v0 - (k + 1) * step >= -EPS) && effV(harder(k + 1)) <= target + 0.01) k++;
     }
     const v = harder(k);
+    if (uw === "reps" && estAt(v) < lo) return out({ w: Wn, reps: need, basis: "more", why: "The next equipment step is too large at the intended effort. Use a smaller increment or swap to equipment with finer steps; keep this load until then." });
     const w2 = fromU(v, u);
     const why = way && k > 1 ? WHY.light(minR, uw) : assist ? WHY.lessAssist(hi) : big ? WHY.upBig(need, uw) : WHY.up(hi, uw);
     return out({ w: w2, reps: predicted(v), est: estAt(v), basis: "up", from: W, why });
@@ -642,7 +665,7 @@ export function recommend(exId, history, rng, ctx) {
   const firstR = (p) => (at(p)[0] ? at(p)[0].r || 0 : 0);
 
   // The first set at the top two sessions running, the rest within 2 reps and not slipping: one step.
-  if (!big && canHarder && hi - lo >= 2 && n0 === last && onW(n1) && firstR(n0) >= hi && firstR(n1) >= hi && minR >= Math.max(lo, hi - 2)) {
+  if (canProgress && !big && canHarder && hi - lo >= 2 && n0 === last && onW(n1) && at(n1).length >= expectedSets && at(n1).every(s => isNum(s.rir) && Number(s.rir) >= rir) && firstR(n0) >= hi && firstR(n1) >= hi && minR >= Math.max(lo, hi - 2) && estAt(harder(1)) >= lo) {
     const n = common(n0, n1);
     if (total(n0, n) >= total(n1, n)) {
       const v = harder(1);
@@ -656,7 +679,7 @@ export function recommend(exId, history, rng, ctx) {
     v = assist ? Math.max(v, easier(1)) : Math.min(v, easier(1));
     return v;
   };
-  const missed = (p) => Math.max(...at(p).map((s) => s.r || 0)) < lo;
+  const missed = (p) => at(p).filter(s => s.r < lo).length >= Math.ceil(at(p).length / 2);
   if (n0 === last && onW(n1) && missed(n0) && missed(n1)) {
     const n = common(n0, n1);
     if (total(n0, n) <= total(n1, n)) {
@@ -672,9 +695,9 @@ export function recommend(exId, history, rng, ctx) {
   // A later set never asks for less than a normal drop from the first (2 reps a set), up to the
   // bottom of the range: 12 then 7 after a 30-second rest is a short rest, not a 7-rep weight.
   const floorAt = (i) => Math.min(lo, (repsW[0] || 0) - 2 * i);
-  const per = repsW.map((r, i) => Math.max(1, Math.min(need, Math.max(r + 1, i ? floorAt(i) : 0))));
+  const per = repsW.map((r, i) => Math.max(1, Math.min(need, Math.max(r + (effortOK ? 1 : 0), i ? floorAt(i) : 0))));
   const more = minR >= hi;
-  return out({ w: Wn, reps: per[0], perSet: per, basis: more ? "more" : "repeat", why: ADDED_WEIGHT.has(exId) && !W ? WHY.bare(need, uw) : more ? WHY.more(need, uw) : afterJump && minR < lo ? WHY.afterJump(lo, uw) : WHY.repeat(uw) });
+  return out({ w: Wn, reps: per[0], perSet: per, basis: more ? "more" : "repeat", why: !complete ? "Repeat this weight across the prescribed sets before progressing." : !effortKnown ? "Repeat this weight and log reps left. Effort is needed before a weight increase." : ADDED_WEIGHT.has(exId) && !W ? WHY.bare(need, uw) : more ? WHY.more(need, uw) : afterJump && minR < lo ? WHY.afterJump(lo, uw) : WHY.repeat(uw) });
 }
 
 // How far a set came out over (+) or under (-) what was asked, in reps at the weight he used: 80 kg
@@ -696,7 +719,7 @@ export function vsTarget(exId, s, tg, S) {
 // asked for, not in a deload or a ramp, and only to a weight that still lands in the range. Down: 2+ reps under the bottom, and 3+ under what was expected for that set at
 // that weight (ctx.expect: the recommendation's own estimate, or the target): a step up can land
 // under the range on purpose, and it gets its sessions before it is judged. The new weight is sized for the middle of the range from what the set showed,
-// rounded toward easier, at least one step, at most +25% at once, and only if it lands closer to the
+// rounded toward easier, at least one step, at most +10% at once, and only if it lands closer to the
 // range than the set did (one step on light dumbbells can overshoot the other way).
 
 export function adjustNext(exId, set, ctx) {
@@ -711,11 +734,20 @@ export function adjustNext(exId, set, ctx) {
   const assist = E.load === "assist";
   const planned = Number.isFinite(ctx.expect) ? ctx.expect : Infinity;
   // What the set was worth at the effort asked for: 12 reps with 4 or more left, when 3 were asked,
-  // is a 16-rep set. Only his own answer moves it; without one the reps stand as they are.
+  // is conservatively a 13-rep set. Only his own answer moves it; without one the reps stand as they are.
   const left = leftOf(set, rir);
+  if (isNum(set.rir) && Number(set.rir) < rir) {
+    const eff = effective(E, set.w, S);
+    const cap = capacityOf(eff, set.r, Number(set.rir));
+    const target = loadFor(cap, lo, rir);
+    const v0 = toU(set.w, u);
+    const lightV = lightest(E, grid, u);
+    const v = assist ? Math.max(v0, snap(toU(fromEffective(E, target, S), u), grid, "up")) : Math.max(lightV, Math.min(v0, snap(toU(fromEffective(E, target, S), u), grid, "down")));
+    return { w: fromU(v,u), reps: Math.max(1, Math.min(lo, Math.floor(repsAt(cap,effective(E,fromU(v,u),S),rir)))), dir: "down", why: `That set was harder than intended. Rest fully, leave ${rir} reps, and stop if form changes or anything hurts.` };
+  }
   const worth = set.r + Math.max(0, left - rir);
   let dir = null;
-  if (set.r >= lo && worth >= hi + Math.max(P.wayOver, Math.round(hi * 0.2)) && !ctx.deload && !ctx.ramp) dir = "up";
+  if (set.r >= lo && isNum(set.rir) && left >= rir && worth >= hi + Math.max(P.wayOver, Math.round(hi * 0.2)) && !ctx.deload && !ctx.ramp && !ctx.hold) dir = "up";
   else if (set.r <= lo - Math.max(2, Math.round(lo * 0.2)) && set.r <= planned - 3) dir = "down";
   if (!dir) return null;
   const effW = effective(E, set.w, S);
@@ -725,7 +757,7 @@ export function adjustNext(exId, set, ctx) {
   const v0 = snap(toU(set.w, u), grid, "near");
   const lightV = lightest(E, grid, u);
   let target = loadFor(cap, mid, rir);
-  if (dir === "up") target = Math.min(target, effW * P.calibrationCap);
+  if (dir === "up") target = Math.min(target, effW * 1.1);
   const tU = toU(fromEffective(E, target, S), u);
   const fix = (v) => {
     if (dir === "up") v = assist ? Math.min(v, v0 - grid.step) : Math.max(v, v0 + grid.step);
@@ -744,6 +776,7 @@ export function adjustNext(exId, set, ctx) {
   const v = opts[0];
   const w = fromU(v, u);
   const est = estOf(v);
+  if (dir === "up" && effective(E, w, S) > effW * 1.1 + EPS) return null;
   // Up only to a weight that still lands in the range: one step too far bounces straight back. Past
   // about 30 reps the estimate is only a floor (the formula stops there), so a light first guess
   // done 30+ times may still move up, if the floor is at least half the range's bottom.

@@ -20,7 +20,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.13.1";
+const APP_VERSION = "1.14.0";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -56,6 +56,7 @@ RUN.init({
   guide: openGuide,
   finishScreen,
   bodyweightSheet,
+  readiness: () => JOURNEY.openSoreness(today()),
 });
 JOURNEY.init({ get db() { return db; }, today, settings, setSettings, render });
 const SD = () => E.settingsWithDefaults(settings());
@@ -173,12 +174,13 @@ function renderToday() {
     ${hero(plan, day)}
     ${changeRow(plan, day)}
     ${neckCard(plan)}
+    ${aerobicCard(plan)}
     ${plan.deload && plan.deload.deload ? checksCard(plan) : ""}
     <div class="card week-card"><div class="row between" style="margin-bottom:16px"><h2 class="section-title">Your week</h2><button class="btn quiet small" data-tab="plan">View plan ${SVG.next}</button></div>
       <div class="weekstrip">${plan.week.map((d) => `<button class="${dayClass(d)}" data-act="peek" data-date="${d.date}" aria-label="${esc(dayText(d))}"><span>${esc(d.day)}</span><span class="dot">${d.status === "done" ? SVG.check : +d.date.slice(8)}</span><span class="week-type">${d.type === "LIFT" || d.type === "TRAVEL" ? "Lift" : ["EASY", "INTERVALS"].includes(d.type) ? "Cardio" : d.type === "OTHER" ? "Sport" : "Rest"}</span></button>`).join("")}</div>
       ${plan.targets ? `<div class="week-counts"><span><b>${plan.liftsDone}/${plan.targets.lifts}</b> lifts</span><span><b>${plan.cardioDone}/${plan.targets.cardio}</b> cardio</span></div>` : ""}</div>
     </div><aside class="today-side">
-    <button class="card checkin-card" data-act="journey-soreness"><span class="checkin-icon">${SVG.check}</span><span><b>How's your body?</b><small>A quick soreness check-in</small></span>${SVG.next}</button>
+    <button class="card checkin-card" data-act="journey-soreness"><span class="checkin-icon">${SVG.check}</span><span><b>How's your body?</b><small>Sleep, energy, soreness & pain · adjusts today</small></span>${SVG.next}</button>
     ${JOURNEY.todaySummary()}
     ${mobilityCard(mobilityDone)}
     <button class="card studio-link" data-act="open-studio"><span class="eyebrow">Dream studio</span><b>Picture your progress.</b><span class="muted small">Your measurements. Your goals.</span><span class="text-link">Explore your shape ${SVG.next}</span></button>
@@ -215,33 +217,41 @@ function hero(plan, day) {
         <button class="start" data-act="start">Start circuit ${SVG.next}</button>
         <details class="session-preview"><summary>${TRAVEL.items.length} exercises <span>View session</span></summary><div class="preview">${TRAVEL.items.map((it) => `<button class="pv" data-act="guide" data-ex="${it.ex}">${thumb(it.ex)}<b>${esc(exInfo(it.ex).short || exInfo(it.ex).name)}</b><span class="pv-sets">${esc(it.reps)}</span></button>`).join("")}</div></details></section>`;
     }
-    const p = E.prescribe(id, db.records, { todayISO: plan.date, phase: plan.phase, ramp: plan.ramp, deload: plan.deload && plan.deload.deload, settings: settings() });
+    const p = E.prescribe(id, db.records, { todayISO: plan.date, phase: plan.phase, ramp: plan.ramp, deload: plan.deload && plan.deload.deload, settings: settings(), recovery: plan.recovery });
     const S1 = SESSIONS[id];
     const items = p.blocks.flatMap(b => b.items);
     const setCount = items.reduce((n, it) => n + it.sets, 0);
     return `<section class="hero"><div class="row between"><span class="session-label">Today's session</span><span class="muted small">${p.deload ? "Deload" : esc(PHASES[p.phase] ? PHASES[p.phase].name : "")}</span></div>
       <h2 class="hero-title">${esc(S1.name)}</h2>
+      ${p.recovery || plan.recovery?.pain.length ? `<p class="plan-adjustment">${esc(T.reasons[0] || "Today's work is reduced to match your recovery. Leave the requested reps in reserve.")}</p>` : ""}
       ${renderSessionTargets(p.blocks)}
       <div class="session-metrics"><div><b>~${p.minutes}<small> min</small></b><span>at your pace</span></div><div><b>${items.length}</b><span>exercises</span></div><div><b>${setCount}</b><span>working sets</span></div></div>
       <button class="start" data-act="start">Start session ${SVG.next}</button>
       <div class="session-route"><span>Warm up</span>${SVG.next}<span>Train</span>${SVG.next}<span>Finish</span></div>
-      <details class="session-preview"><summary>${items.length} exercises <span>View session</span></summary><div class="preview">${previewRows(p)}</div><p class="muted small">${p.test ? "One all-out set each" : `Stop ${esc(p.rirText)} reps short`}</p></details>
+      <details class="session-preview"><summary>${items.length} exercises <span>View session</span></summary><div class="preview">${previewRows(p)}</div><p class="muted small">Stop ${esc(p.rirText)} reps short. ${p.test ? "Controlled check-in sets; no failed reps." : ""}</p></details>
       ${rl}</section>`;
   }
   if (T.type === "EASY" || T.type === "INTERVALS") {
     const iv = T.type === "INTERVALS";
-    const c = E.cardioFor(T.type, Math.max(1, plan.phase), plan.date, settings());
+    const c = E.cardioFor(T.type, Math.max(1, plan.phase), plan.date, settings(), db.records, db.days[plan.date]);
     const hr = E.hrZones(E.settingsWithDefaults(settings()));
     return `<section class="hero cardio"><div class="eyebrow">Today · cardio</div>
       <h2 class="hero-title">${iv ? "4 × 4 intervals" : "Easy cardio"}</h2>
       <div class="hero-sub">${iv ? `<span>40 min</span><span>4 hard bouts of 4 min</span><span>HR ${hr.hard[0]}+ when hard</span>` : `<span>${c.range[0]}–${c.range[1]} min</span><span>HR ${hr.easy[0]}–${hr.easy[1]}</span><span>Talk pace</span>`}</div>
-      ${rl}
+      ${plan.warning ? `<p class="plan-warning" role="alert">${esc(plan.warning)}</p>` : ""}${rl}
       <button class="start cyan" data-act="start">Start cardio ${SVG.next}</button></section>`;
   }
   // Rest
   return `<section class="hero rest"><div class="eyebrow">Today</div><h1 class="hero-title gradient">Rest</h1>
-    <div class="hero-sub"><span>Recovery day</span><span>Walking is always fine</span></div>
+    <div class="hero-sub"><span>${plan.recovery?.blocked ? "Exercise paused" : "Recovery day"}</span></div>
+    ${plan.warning ? `<p class="plan-warning" role="alert">${esc(plan.warning)}</p>` : ""}
     ${rl || `<ul class="reasons"><li>Muscle is built while you recover. Sleep and protein do the work today.</li></ul>`}</section>`;
+}
+
+function aerobicCard(plan) {
+  const a = plan.aerobic;
+  if (!a) return "";
+  return `<section class="card"><h2 class="section-title">Heart & fitness</h2><p><b>${a.minutes} / ${a.target}</b> moderate-equivalent minutes this week</p><p class="muted small">${a.ramping ? "Building toward 150 minutes as you return. " : ""}${a.remaining ? `${a.remaining} minutes remain. Add a comfortable 15–20 minute brisk walk on days that suit you.` : "Weekly target reached. Keep movement enjoyable."} Vigorous minutes count double; light activity and unclassified sport are shown conservatively.</p><button class="btn quiet" data-act="extra-cardio">Start an easy cardio session</button><p class="muted small">Skill progression: assisted pull-ups build toward unassisted reps; Upper B includes incline-to-floor push-ups. Mobility stays available every day.</p></section>`;
 }
 
 function previewRows(p) {
@@ -287,35 +297,30 @@ function changeRow(plan, day) {
   return `<button class="btn quiet block change-btn" data-act="change-today">${changed ? "Today was changed · change it again" : "Something different today?"}</button>`;
 }
 
-// Neck work stays off until he has answered one question: a spark, shock or tingling means no neck
-// weights before a doctor has looked. The answer is kept in settings (neckCleared, neckHold).
+// A symptom check is not medical clearance. Store an explicit, dated clinician decision.
 function neckCard(plan) {
   const s = settings();
   if (plan.phase < 1 || !E.neckAsk(s, today())) return "";
-  return `<button class="card next-up" data-act="neck-check" style="text-align:left;width:100%">${thumb("neck_extension")}<div><div class="eyebrow">${s.neckHold ? "Neck work · two weeks on" : "New · neck work"}</div><div style="font-weight:700;margin-top:2px">${s.neckHold ? "The same question again" : "One question before it starts"}</div></div><span class="chip">Answer</span></button>`;
+  return `<button class="card next-up" data-act="neck-check" style="text-align:left;width:100%">${thumb("neck_extension")}<div><div class="eyebrow">Neck work stays off</div><div style="font-weight:700;margin-top:2px">Record clinician advice when available</div></div><span class="chip">Review</span></button>`;
 }
 
-function neckSheet() {
-  const held = !!settings().neckHold;
-  openSheet(`<div class="guide"><div class="eyebrow">Before neck work</div><h2>One question</h2>
-    <p style="margin:0">Sit tall. Bring your chin slowly to your chest, then look up.</p>
-    <p style="margin:0">Any <b>spark, electric shock, tingling or numbness</b> in the neck, shoulders or arms, now or in the last two weeks?</p>
-    <div class="sheet-list">
-      <button class="option" data-neck="ok"><b>Nothing at all</b><span>Neck work goes on: two light moves at the end of three sessions a week.</span></button>
-      <button class="option" data-neck="hold"><b>Yes, or not sure</b><span>It stays off and a doctor looks at it first. The app asks again in two weeks.</span></button>
-      ${held ? `<button class="option" data-neck="ok"><b>A doctor has cleared it</b><span>Neck work goes on, starting without a plate.</span></button>` : ""}
-    </div>
-    <button class="btn block" data-close>Not now</button></div>`);
-  $$("[data-neck]", $("#sheetBody")).forEach((b) =>
-    b.addEventListener("click", () => {
-      const ok = b.dataset.neck === "ok";
-      setSettings(ok ? { neckCleared: true, neckHold: null } : { neckCleared: false, neckHold: today() });
-      FX.SFX.tap();
-      closeSheet();
-      render();
-      toast(ok ? "Neck work is on, from your next full lifting session." : "Neck work stays off and the rest of the plan goes on. The app asks again in two weeks. If a doctor clears it sooner, switch it on in Settings.", null, null, ok ? 4000 : 8000);
-    }),
-  );
+function neckSheet() { clearanceSheet("neck"); }
+function clearanceSheet(kind) {
+  const neck = kind === "neck";
+  openSheet(`<form id="clearance-form" class="guide"><div class="eyebrow">Medical guidance</div><h2>${neck ? "Neck exercise" : "Return to unrestricted training"}</h2>
+    <p>A symptom-free day does not establish clearance. Record this only after a clinician has assessed the relevant symptoms and confirmed that ${neck ? "loaded neck exercise" : "unrestricted resistance exercise, jumping and vigorous cardio"} is appropriate. If advice includes limits, keep the restriction and ask your coach to enter those limits.</p>
+    <label>Date of advice <input name="date" type="date" required max="${today()}" value="${today()}"></label>
+    <label><input name="confirmed" type="checkbox" required> A clinician explicitly cleared this activity without restrictions.</label>
+    <button class="btn primary" type="submit">Save clinician clearance</button><button type="button" class="btn" data-close>Keep it restricted</button></form>`);
+  $("#clearance-form").addEventListener("submit", e => {
+    e.preventDefault();
+    const form = e.currentTarget;
+    const date = form.elements.date.value;
+    const s = settings();
+    if (!form.elements.confirmed.checked || !date || date > today() || (s.healthHolds?.[kind]?.since && date < s.healthHolds[kind].since)) return toast("Use advice dated after the latest symptoms or restriction.");
+    setSettings({ clearances: { ...s.clearances, [kind]: { status: "cleared", source: "clinician", date, recorded: S.nowISO() } }, ...(neck ? { neckCleared: true, neckHold: null } : { intervalsCleared: true }) });
+    closeSheet(); render(); toast("Clinician advice saved. Today's check-in still applies.");
+  });
 }
 
 function changeSheet() {
@@ -523,7 +528,7 @@ function peekDay(iso) {
     else if (p.type === "LIFT" && SESSIONS[p.session]) {
       const pr = E.prescribe(p.session, db.records, { todayISO: iso, phase: p.phase, ramp: iso === t ? p.ramp : null, deload: !!p.deload, settings: settings() });
       const S1 = SESSIONS[p.session];
-      body = `${head(`${when}${p.deload ? " · deload" : ""}`, S1.name, `${S1.focus} · about ${pr.minutes} min · ${pr.test ? "one all-out set each" : `stop ${pr.rirText} reps short`}`)}
+      body = `${head(`${when}${p.deload ? " · deload" : ""}`, S1.name, `${S1.focus} · about ${pr.minutes} min · stop ${pr.rirText} reps short`)}
         <div class="preview">${previewRows(pr)}</div>
         ${iso === t ? "" : `<p class="muted small" style="margin:0">A forecast. The weights are set on the day, from your last sessions.</p>`}`;
     } else if (p.type === "EASY") {
@@ -543,13 +548,24 @@ async function appAct(act, el) {
   const t = today();
   switch (act) {
     case "start": {
-      const plan = ui.plan || E.planToday(db.records, t, settings(), db.days[t] || {});
+      const plan = E.planToday(db.records, t, settings(), db.days[t] || {});
+      if (!plan.recovery.checked) return JOURNEY.openSoreness(t, () => {
+        const revised = E.planToday(db.records, t, settings(), db.days[t] || {});
+        if (revised.today.type !== plan.today.type) { render(); return toast(revised.warning || revised.today.reasons[0] || "Today's session changed after your check-in. Review it before starting.", null, null, 7000); }
+        return appAct("start");
+      });
       const T = plan.today;
       if (T.type === "LIFT") RUN.startLift(T.session, plan);
       else if (T.type === "EASY") RUN.startCardio("easy", plan);
       else if (T.type === "INTERVALS") RUN.startCardio("intervals", plan);
       window.scrollTo({ top: 0 });
       return;
+    }
+    case "extra-cardio": {
+      const plan = E.planToday(db.records, t, settings(), db.days[t] || {});
+      if (!plan.recovery.checked) return JOURNEY.openSoreness(t, () => appAct("extra-cardio"));
+      ui.finish = null;
+      return RUN.startCardio("easy", plan, { minutes: 20 });
     }
     case "alt":
       return altAction(el.dataset.k);
@@ -561,8 +577,11 @@ async function appAct(act, el) {
       return peekDay(el.dataset.date);
     case "guide":
       return openGuide(el.dataset.ex);
-    case "mobility":
+    case "mobility": {
+      const plan = E.planToday(db.records, t, settings(), db.days[t] || {});
+      if (!plan.recovery.checked) return JOURNEY.openSoreness(t, () => appAct("mobility"));
       return RUN.startMobility();
+    }
     case "mobility-info":
       return mobilitySheet();
     case "checks":
@@ -744,6 +763,7 @@ function renderFinish() {
     <div class="stats">${tiles.map(([b, s]) => `<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("")}</div>
     ${f.points ? `<div class="finish-points"><b>+${f.points} reward points</b><span>${f.points > JOURNEY.POINTS.day ? "Your weekly consistency bonus is in, too." : "One more day of showing up."}</span></div>` : ""}
     ${nextUpsCard(r)}
+    ${r.session === "GYM_LIGHT" ? `<div class="card"><p>Light gym work complete. If you feel comfortable, finish with 20 minutes of easy cardio at a talking pace.</p><button class="btn" data-act="extra-cardio">Start 20-minute easy cardio</button></div>` : ""}
     ${prs ? `<div class="pr-list">${prs}</div>` : ""}
     ${badges}
     <div class="card" style="width:100%;display:grid;gap:10px;text-align:left">
@@ -1345,7 +1365,7 @@ function renderFood() {
   const sec = menu ? ui.foodSec || F.sectionAt(new Date().getHours()) : "extra";
   const list = F.entries(db.records, iso);
   const tot = F.totals(list);
-  const tg = F.target(menu, liftOn(iso));
+  const tg = F.adaptiveTarget(menu, liftOn(iso), db.records, settings(), iso, E.readiness(db.records, iso, settings(), db.days[iso] || {}));
   const byKey = F.itemsByKey(menu);
   const nums = `<div class="foodnums"><div><b>${fmtN(tot.kcal)}</b><span>${tg ? `of ${fmtN(tg.kcal)} ` : ""}kcal</span></div><div><b>${tot.p}</b><span>${tg && tg.p ? `of ${tg.p} ` : ""}g protein</span></div></div>`;
   const bar = tg ? `<div class="xpbar"><i style="width:${Math.min(100, Math.round((tot.kcal / tg.kcal) * 100))}%"></i></div>` : "";
@@ -1380,7 +1400,7 @@ function renderFood() {
         : `<div class="foodgrid three">${group.items.map((it) => foodTile(it, sec, counts.get(it.key) || 0, true)).join("")}</div>`;
   return `<section class="screen food-screen">${top}
     <div class="card foodcard"><div class="row between"><span class="eyebrow">${iso === t ? "Eaten today" : "Eaten yesterday"}</span><button class="btn quiet small" style="min-height:30px;padding:0" data-act="food-day">${iso === t ? "Yesterday ›" : "‹ Back to today"}</button></div>
-      ${nums}${bar}${list.length ? `<div class="foodlist">${rows}</div>` : `<div class="muted small">Nothing logged yet. Tap a dish below.</div>`}</div>
+      ${nums}${bar}${tg?.note ? `<p class="muted small">${esc(tg.note)}</p>` : ""}${list.length ? `<div class="foodlist">${rows}</div>` : `<div class="muted small">Nothing logged yet. Tap a dish below.</div>`}</div>
     ${menu ? `<div class="seg foodseg">${F.SECTIONS.map(([id, label]) => `<button class="${id === sec ? "on" : ""}" data-act="food-sec" data-sec="${id}">${label}</button>`).join("")}</div>` : ""}
     ${chips.length > 1 ? `<div class="chips">${chips.map(([id, label]) => `<button class="${id === grp ? "on" : ""}" data-act="food-grp" data-grp="${id}">${esc(label)}</button>`).join("")}</div>` : ""}
     ${hint ? `<p class="muted small" style="margin:0 4px">${esc(hint)}</p>` : ""}
@@ -1764,8 +1784,8 @@ function settingsSheet() {
   const coachLevel = typeof raw.voiceVolume === "number" && Number.isFinite(raw.voiceVolume) ? Math.max(0, Math.min(100, raw.voiceVolume)) : 85;
   const coachInfo = () => FX.voiceStatus().ready ? "AI-generated coach voice · expressive cues saved with the app." : "Device voice fallback · coach audio is unavailable.";
   const SUB = {
-    intervalsCleared: ["Off: Saturdays stay easy cardio until you turn this on.", "On: Saturdays are the 4×4 once the full program starts."],
-    neckCleared: ["Off. Tap to answer one question first.", "On: two light moves at the end of three sessions a week."],
+    intervalsCleared: ["Restricted: record clinician advice to enable vigorous exercise.", "Cleared: intervals still depend on phase and today's readiness."],
+    neckCleared: ["Off: record clinician advice before loaded neck exercise.", "Cleared: light neck work when today's check-in allows it."],
     thuClosed: ["Off: Thursday can take a lift the week still needs.", "On: Thursday is always easy cardio without the gym."],
   };
   const subFor = (k, on, sub) => (SUB[k] ? SUB[k][on ? 1 : 0] : sub);
@@ -1797,8 +1817,8 @@ function settingsSheet() {
     <div class="sheet-list">
       <label class="big-input"><input inputmode="decimal" data-set="bodyweight" value="${esc(bwNum(s.bodyweight, s.unit))}"><span>Body weight, ${s.unit} (first guesses, assisted pull-ups)</span></label>
       <label class="big-input"><input inputmode="numeric" data-set="age" value="${esc(s.age)}"><span>Age (for heart-rate zones)</span></label>
-      ${tog("intervalsCleared", "4×4 intervals cleared", "", s.intervalsCleared)}
-      ${tog("neckCleared", "Neck work", "", s.neckCleared)}
+      ${tog("intervalsCleared", "Vigorous exercise / clinician advice", "", s.intervalsCleared && E.clearance(s, "intense", today()))}
+      ${tog("neckCleared", "Neck work", "", s.neckCleared && E.clearance(s, "neck", today()))}
       ${tog("thuClosed", "Gym closed on Thursdays", "", s.thuClosed)}
     </div>
     ${Object.keys(raw.plates || {}).filter((id) => EXERCISES[id]).length ? `<div><h4>Plate stacks</h4><div class="sheet-list">${Object.entries(raw.plates).filter(([id]) => EXERCISES[id]).map(([id, kg]) => `<button class="option" data-plate="${id}"><b>${esc(EXERCISES[id].short || EXERCISES[id].name)}: one plate = ${esc(String(kg))} kg</b><span>Your estimate. Tap to enter the real weight when the gym tells you; past sets update.</span></button>`).join("")}</div></div>` : ""}
@@ -1860,8 +1880,9 @@ function settingsSheet() {
     b.addEventListener("click", () => {
       const k = b.dataset.tog;
       const now = settings();
-      const cur = k === "intervalsCleared" || k === "neckCleared" ? !!now[k] : now[k] !== false; // off until switched on
+      const cur = k === "intervalsCleared" || k === "neckCleared" ? !!now[k] && E.clearance(now, k === "neckCleared" ? "neck" : "intense", today()) : now[k] !== false;
       if (k === "neckCleared" && !cur) return neckSheet();
+      if (k === "intervalsCleared" && !cur) return clearanceSheet("intense");
       setSettings({ [k]: !cur });
       // The capture handler ran while muted. Unlock again after enabling, while
       // this click still has the mobile browser's user-gesture permission.

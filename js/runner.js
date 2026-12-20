@@ -7,6 +7,7 @@ import * as R from "./rewards.js";
 import * as FX from "./fx.js";
 import * as S from "./store.js";
 import * as L from "./load.js";
+import * as REC from "./recovery.js";
 import { renderMuscleFocus } from "./muscle-focus.js";
 import { EXERCISES, ex as exInfo } from "./exercises.js";
 import { SESSIONS, CARDIO, MOBILITY, TRAVEL, WARMUP, WARM_SLOTS, warmSwap, CHECKS } from "./program.js";
@@ -84,10 +85,15 @@ function travelPlan() {
 export function startLift(sessionId, plan) {
   const t = C.today();
   const settings = C.settings();
+  const fresh = E.planToday(C.db.records, t, settings, C.db.days?.[t] || {});
+  if (fresh.recovery?.easyOnly || fresh.today.type !== "LIFT") { toast(fresh.warning || "The plan has changed. Review today's recommendation."); C.render(); return; }
+  sessionId = fresh.today.session;
+  plan = fresh;
   const p =
     sessionId === "TRAVEL"
       ? travelPlan()
-      : E.prescribe(sessionId, C.db.records, { todayISO: t, phase: plan.phase, ramp: plan.ramp, deload: plan.deload && plan.deload.deload, settings });
+      : E.prescribe(sessionId, C.db.records, { todayISO: t, phase: plan.phase, ramp: plan.ramp, deload: plan.deload && plan.deload.deload, settings, recovery: plan.recovery });
+  if (!p.plannedSets) { toast("No suitable lifting exercises today. Review your check-in."); C.render(); return; }
   // Kept for swaps mid-session: a swapped-in exercise gets the same comeback loads.
   p.rampCtx = sessionId !== "TRAVEL" && plan.ramp && plan.ramp.active ? plan.ramp : null;
   const rec = {
@@ -100,6 +106,7 @@ export function startLift(sessionId, plan) {
     phase: p.phase ?? plan.phase,
     week: plan.programWeek,
     deload: !!p.deload,
+    recovery: !!p.recovery,
     ramp: p.ramp || null,
     rir: p.rirText,
     gap: plan.ramp ? plan.ramp.gap : null,
@@ -271,6 +278,7 @@ export function renderSession(rec) {
       <button class="segs" data-act="overview" aria-label="The whole session">${segs.map((s) => `<span class="${s.cur ? "current" : ""}${s.opt ? " opt" : ""}"><i style="width:${Math.round(s.pct * 100)}%"></i></span>`).join("")}</button>
     </div>
     <div class="step">${body}</div>
+    <button class="btn quiet block" data-act="session-health">Pain or unusual symptoms? Stop & check in</button>
   </section>`;
 }
 
@@ -506,7 +514,7 @@ function setInfo(rec, st) {
     E1,
     circuit,
     // How hard: reps left in the tank. A hold or a carry has no reps to leave.
-    rir: circuit || (E1.unit || "reps") !== "reps" ? "" : p.test ? `<span>Until a rep fails</span>` : `<span>Stop ${esc(it.rir ? `${it.rir} or more` : p.rirText)} reps short</span>`,
+    rir: circuit || (E1.unit || "reps") !== "reps" ? "" : `<span>Stop ${esc(it.rir ? `${it.rir} or more` : p.rirText)} reps short</span>`,
     wt: hasWeight(s.ex) && !circuit,
     label: circuit ? `Round ${s.k + 1} of ${b.rounds} · Move ${s.i + 1} of ${b.items.length}` : b.type === "pair" ? `Working set ${s.k + 1} of ${total} · superset ${s.i ? "B" : "A"}` : `Working set ${s.k + 1} of ${total}`,
     target: circuit ? it.repsText : `${repRange(it.reps, E1.unit)}${E1.unit === "reps" ? " reps" : ""}${E1.perSide ? " each side" : ""}`,
@@ -533,7 +541,7 @@ function unlockLine(rec, bi, ii, s) {
   const n = E.unlockOf(C.db.records, rec, bi, ii, C.settings(), slotsOf(rec));
   if (!n) return "";
   const where = n.left === 1 ? "here" : n.left < n.all ? `on the last ${n.left} sets` : n.all === 2 ? "on both sets" : `on all ${n.all} sets`;
-  return `<p class="unlock">${SVG.lock}<span><b>${n.reps}</b> ${where} unlocks <b>${esc(gainText(s.ex, n.w))}</b></span></p>`;
+  return `<p class="unlock">${SVG.lock}<span><b>${n.reps}</b> ${where}, with ${it.rir ?? rec.plan.rir} clean reps left, can earn <b>${esc(gainText(s.ex, n.w))}</b> next time if recovery allows.</span></p>`;
 }
 const gainText = (id, w) => (exInfo(id).load === "assist" ? (w > 0 ? `${L.wText(id, w, uOf(id), SD())} of help` : "no help at all") : exInfo(id).load === "bodyweight" ? `a ${L.wText(id, w, uOf(id), SD())} plate` : L.wText(id, w, uOf(id), SD()));
 
@@ -635,7 +643,7 @@ function logStep(rec, st) {
     ${E1.perSide ? `<p class="side-note">Per side · use the lower ${E1.unit === "sec" ? "time" : E1.unit === "m" ? "distance" : "count"} if different.</p>` : ""}
     ${dial(st.idx, "r", s.r, `${unitLabel(s.ex)}${E1.perSide ? " / SIDE" : ""}`, rstep)}
     ${wt ? dial(st.idx, "w", s.w, weightLabel(s.ex), wstep || 1, s.ex) : ""}
-    ${wt && (E1.unit || "reps") === "reps" ? rirRow(st.idx, s.rir, !!rec.plan.test) : ""}
+    ${(E1.unit || "reps") === "reps" && E1.kind !== "plyo" ? rirRow(st.idx, s.rir, !!rec.plan.test) : ""}
     <button class="start" data-act="done" data-idx="${st.idx}">${fix ? "Save changes" : E1.perSide ? "Save both sides" : "Save set"}</button>
     ${until ? `<div class="log-rest" id="logRest" data-until="${until}">${restLine((until - Date.now()) / 1000)}</div>` : ""}
     ${fix ? "" : v.t0 && v.t1 ? `<button class="btn quiet block small" data-act="set-resume" data-idx="${st.idx}">Not done yet? Back to the clock</button>` : v.t1 ? `<button class="btn quiet block small" data-act="set-cancel" data-idx="${st.idx}">Not done yet? Back</button>` : ""}
@@ -646,7 +654,7 @@ function logStep(rec, st) {
 // counts get better with practice, Halperin 2022). Optional: without it the session's target is used.
 function rirRow(idx, cur, test) {
   const opts = [0, 1, 2, 3, 4].map((n) => `<button class="${cur === n ? "on" : ""}" data-act="rir" data-idx="${idx}" data-n="${n}">${n === 4 ? "4+" : n}</button>`).join("");
-  return `<div class="rirq"><span>${test ? "Reps left? 0 if the last one failed" : "Reps left in reserve · optional"}</span><div class="seg">${opts}</div></div>`;
+  return `<div class="rirq"><span>${test ? "Reps left? Stop with 2 clean reps left" : "Clean reps left · needed for weight increases"}</span><div class="seg">${opts}</div></div>`;
 }
 
 function warmSetStep(rec, st) {
@@ -911,6 +919,15 @@ function setMove(rec, fx) {
 export async function onAct(act, el) {
   const rec = active();
   if (!rec) return false;
+  if (act === "session-health") {
+    FX.stopVoice();
+    // Preserve saved work only. An unfinished set must not be marked complete by this stop.
+    rec.sets = rec.sets.filter(s => s.done);
+    rec.ui.lv = {};
+    finishLift(rec, { quiet: true });
+    C.readiness?.();
+    return true;
+  }
   if (Date.now() - lastToggle < 600 && rec.sets) return true;
   const idx = el.dataset.idx !== undefined ? +el.dataset.idx : null;
   switch (act) {
@@ -1256,7 +1273,7 @@ function toggleSet(rec, idx, el) {
   const expect = Number.isFinite(sug.est) && sameW(sug.w, s.w) ? sug.est : tg0 && sameW(tg0.w, s.w) ? (Number.isFinite(tg0.est) ? tg0.est : tg0.r) : undefined;
   markSet(rec, s);
   const prev = toDo.map((o) => ({ i: rec.sets.indexOf(o), w: o.w, r: o.r, u: o.u, editedW: o.editedW, tg: it.targets && it.targets[o.k] ? { ...it.targets[o.k] } : null }));
-  const adj = circuit || !toDo.length ? null : E.adjustNext(s.ex, s, { range: it.reps, rir: it.rir ?? rec.plan.rir, settings: SD(), history: C.db.records, deload: rec.deload, ramp: !!rec.ramp, expect });
+  const adj = circuit || !toDo.length ? null : E.adjustNext(s.ex, s, { range: it.reps, rir: it.rir ?? rec.plan.rir, settings: SD(), history: C.db.records, deload: rec.deload, ramp: !!rec.ramp, hold: it.hold || rec.recovery, expect });
   if (adj) {
     for (const o of toDo) {
       o.w = adj.w;
@@ -1355,7 +1372,7 @@ function swapSheet(rec, bi, ii) {
   $$("[data-swap]", body).forEach((btn) =>
     btn.addEventListener("click", () => {
       const id = btn.dataset.swap;
-      applySwap(rec, bi, ii, id);
+      if (applySwap(rec, bi, ii, id) === false) return;
       const swaps = { ...(C.settings().swaps || {}) };
       if (keep && id !== base) swaps[base] = id;
       else delete swaps[base];
@@ -1374,8 +1391,10 @@ function applySwap(rec, bi, ii, id) {
   const it = b.items[ii];
   const E1 = exInfo(id);
   const was = it.ex;
+  const state = REC.readiness(C.db.records, rec.date, C.settings(), C.db.days?.[rec.date]);
+  if (REC.exerciseReadiness(id, state, { light: rec.session === "GYM_LIGHT" }).omit || state.easyOnly) { toast("That replacement conflicts with today's recovery check. Leave it out."); return false; }
   if (rec.ui.restWarm?.startsWith(`${bi}-${ii}-`)) delete rec.ui.restWarm;
-  const sug = E.suggestLoad(id, C.db.records, it.reps, { todayISO: rec.date, settings: C.settings(), ramp: rec.plan.rampCtx || null, deload: rec.deload, rir: it.rir ?? rec.plan.rir });
+  const sug = E.suggestLoad(id, C.db.records, it.reps, { todayISO: rec.date, settings: SD(), ramp: rec.plan.rampCtx || null, deload: rec.deload, hold: it.hold || rec.recovery, rir: it.rir ?? rec.plan.rir });
   Object.assign(it, { ex: id, name: E1.name, short: E1.short, unit: E1.unit, load: E1.load, perSide: E1.perSide, swapped: id !== it.base, suggestion: sug, warm: [] });
   it.targets = Array.from({ length: it.sets }, (_, k) => ({ w: sug.w, r: sug.perSet && sug.perSet[k] !== undefined ? sug.perSet[k] : sug.reps }));
   rec.sets.forEach((s, idx) => {
@@ -1616,7 +1635,7 @@ export function finishLift(rec, { quiet = false } = {}) {
   const before = C.db.records.filter((r) => r.id !== rec.id);
   const end = quiet ? doneSets[doneSets.length - 1].t || S.nowISO() : S.nowISO();
   rec.planned = rec.plan.blocks.flatMap((b) =>
-    b.items.map((it) => ({ ex: it.ex, sets: it.sets, reps: it.reps, w: it.targets && it.targets[0] ? it.targets[0].w : null, optional: !!b.optional || undefined })),
+    b.items.map((it) => ({ ex: it.ex, sets: it.sets, reps: it.reps, rir: it.rir ?? rec.plan.rir, hold: it.hold || undefined, w: it.targets && it.targets[0] ? it.targets[0].w : null, optional: !!b.optional || undefined })),
   );
   rec.sets = doneSets.map((s) => ({ ex: s.ex, w: hasWeight(s.ex) && s.w !== undefined ? s.w : null, r: s.r, done: true, t: s.t, opt: rec.plan.blocks[s.b] && rec.plan.blocks[s.b].optional ? true : undefined, u: s.u === "lb" && hasWeight(s.ex) ? "lb" : undefined, dur: s.dur || undefined, rir: Number.isFinite(s.rir) ? s.rir : undefined }));
   if (doneSets.some((s) => s.hit !== undefined)) rec.onTarget = [doneSets.filter((s) => s.hit).length, doneSets.filter((s) => s.hit !== undefined).length];
@@ -1771,10 +1790,14 @@ function elapsed(rec) {
 
 // ---------- Easy cardio ----------
 
-export function startCardio(mode, plan) {
+export function startCardio(mode, plan, { minutes } = {}) {
   const t = C.today();
-  const c = E.cardioFor(mode === "intervals" ? "INTERVALS" : "EASY", Math.max(1, plan.phase), t, C.settings());
-  const rec = { id: S.newId(), kind: "cardio", status: "active", mode, date: t, start: S.nowISO(), machine: null, target: c.minutes, ui: { picking: true, paused: 0, skipped: 0, said: {} } };
+  const fresh = E.planToday(C.db.records, t, C.settings(), C.db.days?.[t] || {});
+  if (fresh.recovery?.blocked) { toast(fresh.warning || "Exercise is paused. Review your check-in."); C.render(); return; }
+  if (mode === "intervals" && !fresh.intervalsOK) mode = "easy";
+  const c = E.cardioFor(mode === "intervals" ? "INTERVALS" : "EASY", Math.max(1, fresh.phase), t, C.settings(), C.db.records, C.db.days?.[t]);
+  if (mode === "easy" && !c.machines.length) { toast("No cardio option fits today's pain or restrictions. Rest and review your check-in.", null, null, 7000); return; }
+  const rec = { id: S.newId(), kind: "cardio", status: "active", mode, date: t, start: S.nowISO(), machine: null, target: mode === "easy" && minutes ? Math.min(minutes, c.minutes) : c.minutes, ui: { picking: true, paused: 0, skipped: 0, said: {} } };
   S.upsert(C.db, rec);
   FX.unlockAudio();
   FX.keepAwake(true);
@@ -1783,7 +1806,7 @@ export function startCardio(mode, plan) {
 
 export function renderCardio(rec) {
   const intervals = rec.mode === "intervals";
-  const info = E.cardioFor(intervals ? "INTERVALS" : "EASY", 3, rec.date, C.settings());
+  const info = E.cardioFor(intervals ? "INTERVALS" : "EASY", 3, rec.date, C.settings(), C.db.records, C.db.days?.[rec.date]);
   const hr = E.hrZones(E.settingsWithDefaults(C.settings()));
   const top = `<div class="sbar"><div class="row between">
       <button class="icon-btn" data-act="cardio-menu" aria-label="Menu">${SVG.close}</button>
@@ -2009,6 +2032,12 @@ export function finishCardio(rec, { quiet = false } = {}) {
     return;
   }
   rec.minutes = Math.max(1, Math.round(sec / 60));
+  rec.intensity = "moderate";
+  // Skipped intervals cannot be assumed completed. Only explicitly observed hard time is credited.
+  rec.vigorousMinutes = rec.mode === "intervals" && !(rec.ui?.skipped > 0) ? Math.round(CARDIO.INTERVALS.steps.reduce((sum, step, i, arr) => {
+    const begin = arr.slice(0, i).reduce((n,x) => n + x.sec, 0);
+    return sum + (step.zone === "hard" ? Math.max(0, Math.min(step.sec, pos - begin)) : 0);
+  }, 0) / 60) : 0;
   rec.status = "done";
   rec.end = S.nowISO();
   if (rec.mode === "intervals") {
@@ -2027,6 +2056,10 @@ export function finishCardio(rec, { quiet = false } = {}) {
 // ---------- Mobility ----------
 
 export function startMobility() {
+  const state = REC.readiness(C.db.records, C.today(), C.settings(), C.db.days?.[C.today()]);
+  if (state.blocked) { toast(state.reasons[0]); return; }
+  // Mobility should be comfortable too. The fixed flow cannot accommodate active pain safely.
+  if (state.pain.length || state.restrictedAreas.length) { toast("Skip the fixed mobility flow while an area is painful or restricted. Use only comfortable movements allowed by your clinician.", null, null, 7000); return; }
   const rec = { id: S.newId(), kind: "mobility", status: "active", date: C.today(), start: S.nowISO(), ui: { paused: 0, skipped: 0, said: {} } };
   S.upsert(C.db, rec);
   FX.unlockAudio();

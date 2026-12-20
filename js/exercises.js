@@ -24,6 +24,13 @@ export const GROUPS = {
 export const METER = ["side_delts", "back", "biceps", "neck", "chest", "triceps", "rear_delts", "quads", "hams", "calves"];
 
 export const EXERCISES = {
+  incline_push_up: {
+    name: "Incline push-up", short: "Incline push-up", kind: "compound", load: "bodyweight", group: "chest",
+    muscles: "Chest, shoulders, triceps and core", noImage: true, pic: "push_up",
+    setup: "Hands on a stable fixed bench or rail. Use the same height each session; a higher surface is easier.",
+    cues: ["Keep a straight line from head to heels.", "Lower your chest toward the support with elbows slightly tucked.", "Leave three clean reps in reserve. Stop for wrist, shoulder or chest pain."],
+    mistakes: ["Using a support that can slide or tip.", "Sagging the hips or reaching with the neck."], swaps: [],
+  },
   // ---------- Upper body: dumbbells and cables ----------
   db_shoulder_press: {
     name: "Seated dumbbell shoulder press",

@@ -15,7 +15,7 @@
 // studies); rest past 90 seconds adds no size (Singer 2024), and in a pair each muscle also rests
 // while the other one works, so 45 seconds there is about 90 for the muscle.
 
-export const PROGRAM_VERSION = "v2.2-2026-12-20";
+export const PROGRAM_VERSION = "v2.3-2026-12-20";
 
 export const DATES = {
   intro: "2026-12-12", // the first light session
@@ -35,6 +35,19 @@ const NECK = [
 ];
 
 export const SESSIONS = {
+  GYM_LIGHT: {
+    name: "Gym · lighter session",
+    focus: "Fresh areas, easy effort",
+    kind: "full",
+    note: "Only areas clear of recent work, high soreness and pain. Keep four or more clean reps left. Follow with comfortable easy cardio or the mobility flow.",
+    blocks: [
+      { ex: "seated_leg_curl", sets: 2, reps: [10, 15], rest: 90, rir: 4 },
+      { ex: "seated_calf", sets: 2, reps: [10, 15], rest: 90, rir: 4 },
+      { ex: "cable_crunch", sets: 2, reps: [10, 15], rest: 90, rir: 4 },
+      { ex: "db_lateral", sets: 2, reps: [12, 15], rest: 90, rir: 4 },
+      { ex: "rope_pushdown", sets: 2, reps: [10, 15], rest: 90, rir: 4 },
+    ],
+  },
   UA: {
     name: "Upper A",
     focus: "Shoulders",
@@ -102,9 +115,9 @@ export const SESSIONS = {
       },
       { ex: "chest_press", sets: 3, reps: [8, 12], rest: 90 },
       {
-        // One machine: fly facing out, then turn round for the rear delts.
+        // Controlled push-up skill practice paired with rear-delt work.
         pair: [
-          { ex: "pec_deck", sets: 2, reps: [12, 15] },
+          { ex: "push_up", sets: 2, reps: [6, 12], rir: 3, note: "Controlled bodyweight practice. Start at a fixed bench height; progress to the floor only after two complete sessions at 12 reps with 3 left." },
           { ex: "reverse_pec_deck", sets: 2, reps: [15, 20] },
         ],
         rest: 45,
@@ -193,19 +206,19 @@ export const SESSIONS = {
   },
   // Test day (Option A, his pick of 2026-12-13): after the two re-entry weeks, and again in the week
   // before each deload. One set per main lift to the last clean rep; the app sets the next weights
-  // from it. Machines only to failure; the dumbbell press stops one rep short.
+  // from it. All lifts stop with two clean reps left; no failed repetitions.
   TEST: {
-    name: "Test day",
+    name: "Strength check-in",
     focus: "Find your numbers",
     kind: "full",
     test: true,
-    note: "One all-out set per lift after the warm-up sets. Stop at the first rep that fails or loses form.",
+    note: "One controlled set per lift after warm-up sets. Stop with two clean reps left, before failure or loss of form. Record effort so the estimate can be used.",
     blocks: [
       { ex: "leg_press", sets: 1, reps: [6, 15], rest: 180 },
       { ex: "chest_press", sets: 1, reps: [6, 15], rest: 180 },
       { ex: "lat_pulldown", sets: 1, reps: [6, 15], rest: 180 },
       { ex: "seated_cable_row", sets: 1, reps: [6, 15], rest: 180 },
-      { ex: "db_shoulder_press", sets: 1, reps: [6, 15], rest: 180, note: "Dumbbells: stop one rep before you think you would fail, and log 1 rep left." },
+      { ex: "db_shoulder_press", sets: 1, reps: [6, 15], rest: 180, rir: 2, note: "Stop with two clean reps left. Never attempt a failed dumbbell rep." },
     ],
   },
   // The very first session: light, about 30 minutes.

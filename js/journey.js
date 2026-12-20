@@ -174,7 +174,7 @@ export function renderOverview() {
     </section>
     <div class="j-overview-grid"><section class="j-card j-soreness-card">
       ${sectionTitle("LISTEN TO YOUR BODY", "How are you feeling?", btn("soreness", latest?.date === C.today() ? "Edit today" : "Check in", "", "j-button-small"))}
-      ${latest ? `<div class="j-checkin-state"><span class="j-checkin-dot"></span><div><b>${latest.date === C.today() ? "Today’s check-in saved" : `Last check-in: ${shortDate(latest.date, C.today())}`}</b><p>${sore.length ? sore.map(([id, label]) => `${label}: ${SORENESS[latest.levels[id]]}`).join(" · ") : "No soreness in the areas you logged."}</p></div></div>` : `<p class="j-empty">A few taps to remember how each muscle feels. Your check-in stays separate from the training map.</p>`}
+      ${latest ? `<div class="j-checkin-state"><span class="j-checkin-dot"></span><div><b>${latest.date === C.today() ? "Today’s check-in saved" : `Last check-in: ${shortDate(latest.date, C.today())}`}</b><p>${sore.length ? sore.map(([id, label]) => `${label}: ${SORENESS[latest.levels[id]]}`).join(" · ") : "No soreness in the areas you logged."}</p></div></div>` : `<p class="j-empty">Check in before training. Sleep, energy, pain and muscle soreness adjust today’s work.</p>`}
       ${history.length ? `<details class="j-explainer"><summary>Previous check-ins (${history.length})</summary><div class="j-history">${history.slice(0, 10).map((r) => btn("soreness", `<span>${esc(r.date)}</span><span>Edit →</span>`, `data-date="${r.date}"`)).join("")}</div></details>` : ""}
     </section>
     <section class="j-card j-reward-card">
@@ -189,14 +189,26 @@ export function renderOverview() {
   </div>`;
 }
 
-function openSoreness(date = C.today()) {
+export function openSoreness(date = C.today(), afterSave = null) {
   if (!validDate(date) || date > C.today()) date = C.today();
   const existing = sorenessHistory(liveRecords(), C.today()).find((r) => r.date === date);
-  openSheet(`<div class="journey j-form"><p class="j-eyebrow">BODY CHECK-IN</p><h2>How do your muscles feel?</h2><p class="j-help">Tap the areas you want to log. Leave the rest blank.</p><label class="j-field">Check-in date<input id="j-sore-date" type="date" max="${C.today()}" value="${date}" required></label><button class="j-button j-button-wide" type="button" id="j-sore-clear">Set all to no soreness</button><form id="j-sore-form"><div class="j-soreness-fields">${MUSCLES.map(([id, label]) => `<fieldset><legend>${label}</legend><div>${SORENESS.map((level, i) => `<label><input type="radio" name="${id}" value="${i}" ${existing?.levels?.[id] === i ? "checked" : ""}><span>${level}</span></label>`).join("")}</div></fieldset>`).join("")}</div><div class="j-form-actions"><button class="j-button j-button-primary j-button-wide" type="submit">Save check-in</button></div></form></div>`);
+  const health = existing?.readiness || {};
+  const select = (id, label, options) => `<label class="j-field">${label}<select id="j-${id}" required><option value="">Choose…</option>${options.map(([value,text]) => `<option value="${value}" ${health[id] === value ? "selected" : ""}>${text}</option>`).join("")}</select></label>`;
+  openSheet(`<div class="journey j-form"><p class="j-eyebrow">TODAY'S READINESS</p><h2>How does your body feel?</h2><p class="j-help">Your answers adjust today's exercises and effort. Muscle soreness and joint pain are different.</p><label class="j-field">Check-in date<input id="j-sore-date" type="date" max="${C.today()}" value="${date}" required></label><button class="j-button j-button-wide" type="button" id="j-feel-good">Well rested · normal energy · no symptoms or soreness</button><form id="j-sore-form">
+    ${select("sleep", "Last night's sleep", [["normal", "6 hours or more"], ["short", "Under 6 hours"]])}
+    ${select("energy", "Energy today", [["normal", "Normal"], ["low", "A little tired"], ["exhausted", "Exhausted / unusually weak"]])}
+    ${select("symptoms", "Any symptoms?", [["none", "None of these"], ["unwell", "Fever or acutely unwell"], ["nerve", "Electric shocks, new numbness or weakness"], ["urgent", "Chest pain, fainting or severe unusual breathlessness"]])}
+    <details><summary>Joint, sharp or movement-related pain</summary><p class="j-help">Check the areas to leave out. New neurological or urgent symptoms go in the selector above.</p><div class="j-pain-options">${MUSCLES.map(([id,label]) => `<label><input type="checkbox" name="pain" value="${id}" ${health.pain?.includes(id) ? "checked" : ""}> ${label}</label>`).join("")}</div></details>
+    <details ${existing && Object.values(existing.levels || {}).some(x => x > 0) ? "open" : ""}><summary>Muscle soreness by area</summary><button class="j-button j-button-wide" type="button" id="j-sore-clear">Set all to no soreness</button><div class="j-soreness-fields">${MUSCLES.map(([id, label]) => `<fieldset><legend>${label}</legend><div>${SORENESS.map((level, i) => `<label><input type="radio" name="${id}" value="${i}" ${existing?.levels?.[id] === i ? "checked" : ""}><span>${level}</span></label>`).join("")}</div></fieldset>`).join("")}</div></details><div class="j-form-actions"><button class="j-button j-button-primary j-button-wide" type="submit">Save and adjust today</button></div></form></div>`);
   $("#j-sore-date").addEventListener("change", (e) => {
-    if (validDate(e.target.value) && e.target.value <= C.today()) openSoreness(e.target.value);
+    if (validDate(e.target.value) && e.target.value <= C.today()) openSoreness(e.target.value, afterSave);
   });
   $("#j-sore-clear").onclick = () => $$('#j-sore-form input[value="0"]').forEach((input) => { input.checked = true; });
+  $("#j-feel-good").onclick = () => {
+    $("#j-sleep").value = "normal"; $("#j-energy").value = "normal"; $("#j-symptoms").value = "none";
+    $$('#j-sore-form input[name="pain"]').forEach(input => { input.checked = false; });
+    $$('#j-sore-form input[value="0"]').forEach(input => { input.checked = true; });
+  };
   $("#j-sore-form").onsubmit = (e) => {
     e.preventDefault();
     const chosenDate = $("#j-sore-date").value;
@@ -206,10 +218,20 @@ function openSoreness(date = C.today()) {
       const value = $(`#j-sore-form input[name="${id}"]:checked`);
       if (value) levels[id] = Number(value.value);
     }
-    if (!Object.keys(levels).length) return toast("Choose at least one muscle to log.");
+    const readiness = { sleep: $("#j-sleep").value, energy: $("#j-energy").value, symptoms: $("#j-symptoms").value, pain: $$('#j-sore-form input[name="pain"]:checked').map(el => el.value) };
+    if (!readiness.sleep || !readiness.energy || !readiness.symptoms) return toast("Answer the three readiness questions first.");
     const fresh = sorenessHistory(liveRecords(), C.today()).find((r) => r.date === chosenDate);
-    S.upsert(C.db, { id: fresh?.id || S.newId("sore"), kind: "soreness", status: "logged", date: chosenDate, t: fresh?.t || S.nowISO(), levels });
-    closeSheet(); C.render(); toast("Check-in saved.");
+    S.upsert(C.db, { id: fresh?.id || S.newId("sore"), kind: "soreness", status: "logged", date: chosenDate, t: fresh?.t || S.nowISO(), levels, readiness });
+    if (chosenDate === C.today()) S.setDay(C.db, chosenDate, { shortSleep: readiness.sleep === "short" });
+    if (["nerve", "urgent"].includes(readiness.symptoms)) {
+      const holds = { ...(C.settings().healthHolds || {}), intense: { ...C.settings().healthHolds?.intense, since: chosenDate, status: "paused" } };
+      if (readiness.symptoms === "nerve") holds.neck = { since: chosenDate, status: "paused" };
+      const clearances = { ...(C.settings().clearances || {}), intense: { status: "hold", date: chosenDate } };
+      if (readiness.symptoms === "nerve") clearances.neck = { status: "hold", date: chosenDate };
+      C.setSettings({ healthHolds: holds, clearances, ...(readiness.symptoms === "nerve" ? { neckCleared: false } : {}) });
+    }
+    closeSheet(); C.render(); toast("Check-in saved. Today's plan is adjusted.");
+    if (afterSave && chosenDate === C.today()) afterSave();
   };
 }
 

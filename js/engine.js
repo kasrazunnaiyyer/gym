@@ -5,6 +5,8 @@ import { SESSIONS, ROTATION, PHASES, TEMPLATE, CLOSED_DAY, WEEK_TARGETS, DATES, 
 import { EXERCISES, STEPS, GROUPS, ex as exInfo } from "./exercises.js";
 import { GAP_TIERS, CARDIO_GAP, DELOAD, PROGRESSION, ROTATION_MIN_SHARE } from "./rules.js";
 import * as L from "./load.js";
+import * as REC from "./recovery.js";
+export { readiness, aerobicWeek, clearance } from "./recovery.js";
 
 export { exerciseHistory, e1rm, bestOf, adjustNext, unitOf, prRank } from "./load.js";
 
@@ -49,10 +51,9 @@ function plannedShare(rec) {
   return done / rec.plannedSets;
 }
 
-// The neck question: shown until he has answered it. After "Yes, or not sure" it comes back two weeks
-// later (it asks about the last two weeks), so neck work is never left off just because it was forgotten.
-export const NECK_ASK_AGAIN = 14; // days
-export const neckAsk = (s, todayISO) => !s.neckCleared && (!s.neckHold || dn(todayISO) - dn(s.neckHold) >= NECK_ASK_AGAIN);
+// Loaded neck work requires dated clinician clearance; elapsed time does not clear symptoms.
+export const NECK_ASK_AGAIN = 14; // retained for existing integrations
+export const neckAsk = (s, todayISO) => !REC.clearance(s, "neck", todayISO);
 
 export function settingsWithDefaults(s = {}) {
   return {
@@ -61,7 +62,7 @@ export function settingsWithDefaults(s = {}) {
     bodyweight: s.bodyweight || 95,
     age: s.age || 29,
     intervalsCleared: !!s.intervalsCleared,
-    neckCleared: !!s.neckCleared, // neck work waits for his answer to one question (app.js neckSheet)
+    neckCleared: !!s.neckCleared, // also requires structured clinician clearance
     week1: s.week1 || DATES.week1,
     intro: s.intro || DATES.intro,
     thuClosed: s.thuClosed !== false,
@@ -81,7 +82,7 @@ const RESTART_TIER = GAP_TIERS.find((t) => t.restart);
 
 export function phaseState(history, todayISO, settings = {}) {
   const S = settingsWithDefaults(settings);
-  const days = uniqueDays(lifts(history, todayISO));
+  const days = uniqueDays(lifts(history, todayISO).filter(REC.qualifyingLift));
   let phase = 0;
   let phaseStart = null;
   let count = 0;
@@ -206,6 +207,8 @@ export function programWeek(todayISO, settings = {}) {
 export function deloadState(history, todayISO, settings = {}, phase = 3) {
   const week = programWeek(todayISO, settings);
   const scheduled = week >= DELOAD.every && week % DELOAD.every === 0;
+  const fatigue = REC.fatigueState(history, todayISO);
+  if (fatigue.active) return { week, deload: true, scheduled, adaptive: true, reason: fatigue.reason };
   if (!scheduled) return { week, deload: false, scheduled: false };
   if (phase < 3) return { week, deload: false, scheduled: true, skipped: "ramp" };
   // Judge from the first day of the deload week so the answer holds all week.
@@ -246,7 +249,7 @@ const PAIRS = { upper: ROTATION.filter((id) => SESSIONS[id].kind === "upper"), l
 
 export function nextLiftSessions(history, todayISO, phase, count = 4, settings = {}) {
   if (phase === 0) return ["INTRO", ...Array(count - 1).fill("FB")];
-  const test = phase !== 2 && testDue(history, todayISO, settings);
+  const test = phase !== 2 && testDue(history, todayISO, settings) && REC.clearance(settings, "intense", todayISO);
   if (phase === 1) return test ? ["TEST", ...Array(count - 1).fill("FB")] : Array(count).fill("FB");
   const past = lifts(history)
     .filter((r) => r.date < todayISO || (r.date === todayISO && isDone(r)))
@@ -336,7 +339,7 @@ export function planDays(opts) {
     if (d.forced) options = [d.forced];
     else options = ["LIFT", "EASY", ...(intervalsOK ? ["INTERVALS"] : []), "REST"];
     for (const t of options) {
-      if (t === "LIFT" && run >= maxRun && !d.forced) continue;
+      if (t === "LIFT" && run >= maxRun) continue;
       cur[k] = t;
       rec(k + 1, t === "LIFT" ? run + 1 : 0);
     }
@@ -357,6 +360,8 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   const ramp = rampState(history, todayISO);
   const del = deloadState(history, todayISO, S, phase);
   const cg = cardioGapState(history, todayISO);
+  const recovery = REC.readiness(history, todayISO, S, day);
+  const aerobic = REC.aerobicWeek(history, todayISO, phase);
   const wk = weekStart(t);
 
   // Pre-start: before the intro date with nothing logged (unless he chose to start now).
@@ -365,6 +370,7 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
       date: todayISO,
       phase,
       pre: true,
+      recovery, aerobic,
       today: { type: "PRE", title: "Not yet", reasons: [`The program starts on ${pretty(S.intro)} with a light 30-minute session.`] },
       week: weekStrip(history, todayISO, dn(S.intro) <= wk + 6 ? [{ date: S.intro, type: "LIFT", session: "INTRO" }] : [], wk),
       ramp,
@@ -378,8 +384,8 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   const targets = introWeek ? { lifts: 1, cardio: 0 } : WEEK_TARGETS[Math.max(1, phase)];
   const past = [];
   for (let d = wk; d < t; d++) past.push(dayRecord(history, isoOf(d)));
-  const liftsDone = past.filter((p) => p && (p.type === "LIFT" || p.type === "TRAVEL")).length;
-  const cardioDone = past.filter((p) => p && ["EASY", "INTERVALS", "OTHER"].includes(p.type)).length;
+  const liftsDone = past.filter((p) => p && (REC.qualifyingLift(p.rec) || p.type === "TRAVEL" && workingSets(p.rec).length >= 4)).length;
+  const cardioDone = past.filter((p) => p && REC.aerobicDose(p.rec).equivalent >= 20).length;
   const todayRec = dayRecord(history, todayISO);
   const intervalsDone = past.some((p) => p && p.type === "INTERVALS") || !!(todayRec && todayRec.type === "INTERVALS");
 
@@ -391,42 +397,61 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   }
   const maxRun = phase <= 1 ? 1 : 2;
   const intervalsBlockedByRamp = ramp.active && !ramp.tier.intervals;
-  const intervalsOK = phase >= 3 && S.intervalsCleared && !intervalsDone && !cg.blocksIntervals && !intervalsBlockedByRamp;
+  const intervalsOK = phase >= 3 && S.intervalsCleared && REC.clearance(S, "intense", todayISO) && !intervalsDone && !cg.blocksIntervals && !intervalsBlockedByRamp && !recovery.easyOnly && !recovery.fatigue.active && !del.deload && !recovery.pain.length && !Object.values(recovery.levels).some(x => x >= 2);
 
   const upcoming = nextLiftSessions(history, todayISO, phase, 5, S);
   const liftKinds = upcoming.map((id) => SESSIONS[id].kind);
 
   // Days left to plan: today (unless already trained) to Saturday.
-  const trainedToday = todayRec && (todayRec.type === "LIFT" || todayRec.type === "TRAVEL");
+  const trainedToday = todayRec && (REC.qualifyingLift(todayRec.rec) || todayRec.type === "TRAVEL" && workingSets(todayRec.rec).length >= 4);
   const liftsNeed = Math.max(0, targets.lifts - liftsDone - (trainedToday ? 1 : 0));
-  const cardioNeed = Math.max(0, targets.cardio - cardioDone - (todayRec && ["EASY", "INTERVALS", "OTHER"].includes(todayRec.type) ? 1 : 0));
+  const cardioNeed = Math.max(0, targets.cardio - cardioDone - (todayRec && REC.aerobicDose(todayRec.rec).equivalent >= 20 ? 1 : 0));
   const tpl = TEMPLATE[Math.max(1, phase)];
   const startDay = todayRec ? t + 1 : t;
-  const choiceForced = { rest: "REST", cardio: "EASY", lift: "LIFT", express: "LIFT", travel: "LIFT", fullbody: "LIFT" }[day.choice] || null;
+  let choiceForced = { rest: "REST", cardio: "EASY", lift: "LIFT", express: "LIFT", travel: "LIFT", fullbody: "LIFT" }[day.choice] || null;
+  let substitute = !todayRec ? { express: "EXPRESS", fullbody: "FB", travel: "TRAVEL" }[day.choice] : null;
+  const wantsLift = choiceForced === "LIFT";
+  const lightRequested = wantsLift && (prevRun >= maxRun || recovery.run > 0 && phase <= 1 || liftsDone >= targets.lifts);
+  if (recovery.blocked) choiceForced = "REST";
+  else if (recovery.easyOnly && choiceForced === "LIFT") choiceForced = "EASY";
+  else if (lightRequested) {
+    substitute = "GYM_LIGHT";
+    reasons.push("Yesterday's muscles get a break. Today uses light work for other areas, with at least four clean reps left; your main lifting rotation stays in place.");
+  }
+  if (wantsLift && S.thuClosed && wday(t) === CLOSED_DAY && day.choice !== "travel") {
+    choiceForced = "EASY";
+    reasons.push("The gym is closed today. Use easy outdoor cardio instead.");
+  }
+  // A room circuit is also resistance training; it cannot bypass pain or muscle recovery.
+  if (substitute === "TRAVEL" && (recovery.pain.length || Object.values(recovery.levels).some(x => x >= 2))) { choiceForced = "EASY"; substitute = null; }
+  if (substitute === "GYM_LIGHT" && !SESSIONS.GYM_LIGHT.blocks.some(b => !REC.exerciseReadiness(b.ex, recovery, { light: true }).omit)) {
+    choiceForced = "EASY"; substitute = null;
+    reasons.push("No suitable lifting areas remain today. Choose comfortable easy cardio and pain-free mobility.");
+  }
+  reasons.push(...recovery.reasons);
   function runPlan(forcedToday) {
     const days = [];
     for (let d = startDay; d <= wk + 6; d++) {
       const wd = wday(d);
       // The gym is closed that day: easy cardio somewhere else, whatever the week still needs.
-      let forced = wd === CLOSED_DAY && S.thuClosed && !introWeek ? "EASY" : null;
+      let forced = wd === CLOSED_DAY && S.thuClosed ? "EASY" : null;
       if (d === t && forcedToday) forced = forcedToday;
       days.push({ dn: d, wd, forced });
     }
-    const plan = days.length
-      ? planDays({ days, liftsNeed, cardioNeed, maxRun, prevRun: todayRec ? (trainedToday ? prevRun + 1 : 0) : prevRun, intervalsOK, template: tpl, liftKinds })
+      const plan = days.length
+      ? planDays({ days, liftsNeed, cardioNeed, maxRun, prevRun: substitute === "GYM_LIGHT" && forcedToday === "LIFT" ? 0 : todayRec ? (trainedToday ? prevRun + 1 : 0) : prevRun, intervalsOK, template: tpl, liftKinds })
       : [];
     return { days, plan };
   }
   let { days, plan } = runPlan(choiceForced);
   // Short sleep turns a lifting or interval day into easy cardio; the week is planned again around it.
-  if (!todayRec && day.shortSleep && !choiceForced && (plan[0] === "LIFT" || plan[0] === "INTERVALS")) {
+  if (!todayRec && recovery.easyOnly && !recovery.blocked && choiceForced !== "REST" && (plan[0] === "LIFT" || plan[0] === "INTERVALS")) {
     reasons.push(plan[0] === "LIFT" ? "Under 6 hours of sleep: easy cardio today, the lift moves to another day." : "Under 6 hours of sleep: easy cardio instead of intervals.");
     ({ days, plan } = runPlan("EASY"));
   }
 
   // Name the lifts in order. A substitute session today (express, full body, room circuit)
   // does not use up the next session in the rotation.
-  const substitute = !todayRec ? { express: "EXPRESS", fullbody: "FB", travel: "TRAVEL" }[day.choice] : null;
   let li = 0;
   const planned = days.map((d, k) => {
     const type = plan[k];
@@ -441,6 +466,10 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   else {
     const p0 = planned[0] && planned[0].date === todayISO ? planned[0] : { type: "REST" };
     today = { type: p0.type, session: p0.session };
+    if (today.type === "LIFT" && today.session !== "TRAVEL") {
+      const p = prescribe(today.session, history, { todayISO, phase, ramp, deload: del.deload, settings: S, recovery });
+      if (!p.plannedSets) { today = { type: recovery.blocked ? "REST" : "EASY" }; reasons.push("Lifting is paused for the areas you reported. Keep any movement comfortable and pain-free."); }
+    }
   }
 
   // Why today looks like this.
@@ -476,12 +505,15 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
     cardioGap: cg,
     programWeek: programWeek(todayISO, S),
     targets,
-    liftsDone: liftsDone + (todayRec && (todayRec.type === "LIFT" || todayRec.type === "TRAVEL") ? 1 : 0),
-    cardioDone: cardioDone + (todayRec && ["EASY", "INTERVALS", "OTHER"].includes(todayRec.type) ? 1 : 0),
+    liftsDone: liftsDone + (trainedToday ? 1 : 0),
+    cardioDone: cardioDone + (todayRec && REC.aerobicDose(todayRec.rec).equivalent >= 20 ? 1 : 0),
     today: { ...today, reasons },
     upcoming,
     week: weekStrip(history, todayISO, planned, wk, todayRec ? null : today),
     intervalsOK,
+    recovery,
+    aerobic,
+    warning: recovery.blocked || (wantsLift && today.type !== "LIFT") ? reasons.join(" ") : null,
   };
 }
 
@@ -502,7 +534,7 @@ export function projectPlan(history, fromISO, settings, days = 28, firstDay = {}
     }
     out.push({ ...row, type: t.type, session: t.session });
     const base = { id: `proj-${iso}`, status: "done", date: iso, start: `${iso}T07:00:00`, projected: true };
-    if (t.type === "LIFT") hist.push({ ...base, kind: t.session === "TRAVEL" ? "travel" : "lift", session: t.session, sets: [] });
+    if (t.type === "LIFT") hist.push({ ...base, kind: t.session === "TRAVEL" ? "travel" : "lift", session: t.session, recovery: t.session === "GYM_LIGHT", sets: [] });
     else if (t.type === "EASY" || t.type === "INTERVALS") hist.push({ ...base, kind: "cardio", mode: t.type === "INTERVALS" ? "intervals" : "easy", minutes: 40 });
   }
   return out;
@@ -568,13 +600,13 @@ export function nextAfter(history, rec, bi, ii, { reps, settings, slots } = {}) 
   const slot = (slots || nextSlots(history, rec, settings))[it.ex];
   const here = rec.sets.filter((x) => x.b === bi && x.i === ii && x.ex === it.ex);
   if (!slot || !here.length || (reps === undefined && here.some((x) => !x.done))) return null;
-  const sets = here.map((x) => (x.done ? x : { ...x, r: reps, rir: undefined, done: true }));
-  const now = { ...rec, status: "done", sets, planned: [{ ex: it.ex, reps: it.reps, w: it.targets && it.targets[0] ? it.targets[0].w : null }] };
+  const sets = here.map((x) => (x.done ? x : { ...x, r: reps, rir: it.rir ?? rec.plan.rir, done: true }));
+  const now = { ...rec, status: "done", sets, planned: [{ ex: it.ex, sets: it.sets, reps: it.reps, w: it.targets && it.targets[0] ? it.targets[0].w : null }] };
   return nextWeight(history, now, it.ex, slot, settings);
 }
 
 // No next weight to earn: on a test day, in a deload, on the way back from a break, in the room circuit.
-export const canUnlock = (rec, b) => !(b.type === "circuit" || rec.plan.test || rec.deload || (rec.ramp && rec.ramp.tier !== "short"));
+export const canUnlock = (rec, b) => !(b.type === "circuit" || rec.plan.test || rec.deload || rec.recovery || (rec.ramp && rec.ramp.tier !== "short"));
 
 // "12 on both sets unlocks 75 kg": the reps on every set still to do that earn the next weight, for as
 // long as today can still earn it. Returns { reps, w, left, all } or null.
@@ -582,7 +614,7 @@ export function unlockOf(history, rec, bi, ii, settings, slots = nextSlots(histo
   const b = rec.plan.blocks[bi];
   const it = b.items[ii];
   const slot = slots[it.ex];
-  if (!slot || !canUnlock(rec, b) || (it.unit || "reps") !== "reps") return null;
+  if (!slot || !canUnlock(rec, b) || it.hold || (it.unit || "reps") !== "reps") return null;
   const here = rec.sets.filter((x) => x.b === bi && x.i === ii && x.ex === it.ex);
   const left = here.filter((x) => !x.done).length;
   if (!left) return null;
@@ -598,7 +630,7 @@ export function unlockOf(history, rec, bi, ii, settings, slots = nextSlots(histo
 // What a finished session earned: every exercise whose weight goes up at its next session, or, after a
 // test day, the weights the test gave. Returns [{ ex, date, w, from, basis, ... }].
 export function earnedBy(history, rec, settings) {
-  if (rec.kind !== "lift" || rec.deload || !rec.sets) return [];
+  if (rec.kind !== "lift" || rec.deload || rec.recovery || !rec.sets) return [];
   const slots = nextSlots(history, rec, settings);
   const test = rec.session === "TEST";
   const done = [...new Set((rec.planned || []).map((p) => p.ex))].filter((ex) => slots[ex] && EXERCISES[ex] && rec.sets.some((s) => s.ex === ex && s.done));
@@ -617,7 +649,8 @@ function setsFor(item, sessionId, phase, ramp, deload) {
 }
 
 export function rirFor(sessionId, phase, ramp, deload) {
-  if (sessionId === "TEST") return { rir: 0, text: "0" };
+  if (sessionId === "TEST") return { rir: 2, text: "2" };
+  if (sessionId === "GYM_LIGHT") return { rir: 4, text: "4 or more" };
   if (sessionId === "INTRO" || phase === 0) return { rir: 4, text: "4-5" };
   let rir = PHASES[phase].rir;
   let text = PHASES[phase].rirText || String(rir);
@@ -635,21 +668,31 @@ export function prescribe(sessionId, history, ctx) {
   if (!session) throw new Error(`Unknown session ${sessionId}`);
   const phase = sessionId === "INTRO" ? 0 : ctx.phase;
   const ramp = ctx.ramp && ctx.ramp.active ? ctx.ramp : null;
-  const { rir, text } = rirFor(sessionId, phase, ramp, ctx.deload);
+  const recovery = ctx.recovery || REC.readiness(history, ctx.todayISO, S, ctx.day);
+  const effort = rirFor(sessionId, phase, ramp, ctx.deload);
+  const rir = Math.max(effort.rir, recovery.restricted || recovery.fatigue.active ? 3 : 0);
+  const text = rir > effort.rir ? String(rir) : effort.text;
   const blocks = [];
   let firstCompound = true;
   session.blocks.forEach((b, bi) => {
     if (b.minPhase && phase < b.minPhase) return;
     if (b.extra && phase <= 1) return;
-    if (b.needs === "neck" && !S.neckCleared) return;
+    if (recovery.easyOnly) return;
+    if (b.needs === "neck" && (!REC.clearance(S, "neck", ctx.todayISO) || !S.neckCleared)) return;
     const raw = b.pair ? b.pair : [b];
+    if (raw.some(i => exInfo(i.ex).kind === "plyo") && (!REC.clearance(S, "intense", ctx.todayISO) || ctx.deload)) return;
     if (raw.every((i) => exInfo(i.ex).kind === "plyo") && ramp && !ramp.tier.jumps) return;
     const items = raw.map((item) => {
-      const id = S.swaps[item.ex] && EXERCISES[S.swaps[item.ex]] ? S.swaps[item.ex] : item.ex;
+      let id = S.swaps[item.ex] && EXERCISES[S.swaps[item.ex]] ? S.swaps[item.ex] : item.ex;
+      if (item.ex === "push_up" && id === "push_up") id = pushupStage(history, ctx.todayISO);
       const E = exInfo(id);
-      const sets = setsFor(item, sessionId, phase, ramp, ctx.deload);
-      const own = item.rir > rir ? item.rir : undefined; // a move that always keeps more reps in reserve
-      const sug = suggestLoad(id, history, item.reps, { ...ctx, ramp, rir: own ?? rir, test: !!session.test, settings: S });
+      const ready = REC.exerciseReadiness(id, recovery, { light: sessionId === "GYM_LIGHT" });
+      if (ready.omit) return null;
+      const baseSets = setsFor(item, sessionId, phase, ramp, ctx.deload);
+      const sets = ready.reduce && !ctx.deload && sessionId !== "GYM_LIGHT" ? Math.max(1, Math.ceil(baseSets / 2)) : baseSets;
+      const own = Math.max(item.rir || 0, ready.reduce ? 3 : 0, rir);
+      const hold = sessionId === "GYM_LIGHT" || ready.reduce;
+      const sug = suggestLoad(id, history, item.reps, { ...ctx, ramp, rir: own, hold, test: !!session.test, settings: S });
       const targets = Array.from({ length: sets }, (_, k) => ({
         w: sug.w,
         r: sug.perSet && sug.perSet[k] !== undefined ? sug.perSet[k] : sug.reps,
@@ -668,12 +711,12 @@ export function prescribe(sessionId, history, ctx) {
         }
       }
       if (E.kind === "compound") firstCompound = false;
-      return { ex: id, base: item.ex, note: item.note || E.note || undefined, swapped: id !== item.ex, name: E.name, short: E.short, kind: E.kind, load: E.load, unit: E.unit, perSide: E.perSide, sets, reps: item.reps, rir: own, suggestion: sug, targets, warm };
-    });
-    blocks.push({ index: bi, type: b.pair ? "pair" : "single", rest: b.rest, optional: !!b.optional, items });
+      return { ex: id, base: item.ex, note: item.note || E.note || undefined, swapped: id !== item.ex, name: E.name, short: E.short, kind: E.kind, load: E.load, unit: E.unit, perSide: E.perSide, sets, reps: item.reps, rir: own, hold, suggestion: sug, targets, warm };
+    }).filter(Boolean);
+    if (items.length) blocks.push({ index: bi, type: items.length > 1 ? "pair" : "single", rest: b.rest, optional: !!b.optional, items });
   });
   const plannedSets = blocks.filter((b) => !b.optional).reduce((n, b) => n + b.items.reduce((m, i) => m + i.sets, 0), 0);
-  const warmup = warmupFor(session.kind, S.warm);
+  const warmup = warmupFor(session.kind, S.warm).filter(x => !REC.exerciseReadiness(x.ex, recovery).omit && (sessionId !== "GYM_LIGHT" || x.slot === "machine"));
   return {
     id: sessionId,
     name: session.name,
@@ -690,7 +733,20 @@ export function prescribe(sessionId, history, ctx) {
     phase,
     deload: !!ctx.deload,
     ramp: ramp ? { tier: ramp.tier.id, step: ramp.step } : null,
+    recovery: sessionId === "GYM_LIGHT" || recovery.restricted || recovery.fatigue.active,
+    readiness: recovery,
   };
+}
+
+export function pushupStage(history, todayISO) {
+  const prior = lifts(history).filter(r => r.date < todayISO && !r.recovery && !r.deload);
+  const floor = prior.filter(r => workingSets(r).some(s => s.ex === "push_up")).slice(-2);
+  if (floor.length && !(floor.length === 2 && floor.every(r => workingSets(r).filter(s => s.ex === "push_up").every(s => s.r < 6)))) return "push_up";
+  const incline = prior.filter(r => workingSets(r).some(s => s.ex === "incline_push_up")).slice(-2);
+  return incline.length === 2 && incline.every(r => {
+    const sets = workingSets(r).filter(s => s.ex === "incline_push_up");
+    return sets.length >= 2 && sets.every(s => s.r >= 12 && Number.isFinite(s.rir) && s.rir >= 3);
+  }) && !floor.length ? "push_up" : "incline_push_up";
 }
 
 // ---------- How long a session takes ----------
@@ -724,13 +780,16 @@ export const estimateMinutes = (p, history) => Math.round((plainMinutes(p) * pac
 
 export const gymClosed = (iso, settings = {}) => settings.thuClosed !== false && wday(dn(iso)) === CLOSED_DAY;
 
-export function cardioFor(type, phase, todayISO, settings = {}) {
+export function cardioFor(type, phase, todayISO, settings = {}, history = [], day = {}) {
   const S = settingsWithDefaults(settings);
   if (type === "INTERVALS") return { mode: "intervals", ...CARDIO.INTERVALS, minutes: Math.round(CARDIO.INTERVALS.steps.reduce((s, x) => s + x.sec, 0) / 60) };
-  const [lo, hi] = CARDIO.EASY.minutes[phase] || CARDIO.EASY.minutes[2];
+  const recovery = REC.readiness(history, todayISO, S, day);
+  const [lo, hi] = recovery.easyOnly ? [10,20] : CARDIO.EASY.minutes[phase] || CARDIO.EASY.minutes[2];
+  const aerobic = REC.aerobicWeek(history, todayISO, phase);
+  const minutes = Math.min(hi, Math.max(lo, Math.ceil(aerobic.remaining / 3 / 5) * 5));
   const outside = gymClosed(todayISO, S);
-  const machines = (outside ? CARDIO.EASY.outside : CARDIO.EASY.machines).filter((m) => m !== "run_walk" || todayISO >= DATES.runWalkFrom);
-  return { mode: "easy", outside, name: CARDIO.EASY.name, minutes: hi, range: [lo, hi], machines, talk: CARDIO.EASY.talk, hr: hrZones(S) };
+  const machines = (outside ? CARDIO.EASY.outside : CARDIO.EASY.machines).filter((m) => (m !== "run_walk" || todayISO >= DATES.runWalkFrom) && !REC.exerciseReadiness(m, recovery).omit);
+  return { mode: "easy", outside, name: CARDIO.EASY.name, minutes, range: [lo, hi], machines, talk: CARDIO.EASY.talk, hr: hrZones(S), aerobic };
 }
 
 export function hrZones(settings = {}) {
@@ -747,11 +806,11 @@ export function checkPR(exId, set, history, sessionSets, ctx) {
 
 // ---------- Weekly muscle meter ----------
 
-export function weekTargets(phase, deload, settings = {}) {
+export function weekTargets(phase, deload, settings = {}, todayISO = new Date().toISOString().slice(0, 10)) {
   const ids = phase <= 1 ? ["FB", "FB", "FB"] : ROTATION;
   const out = {};
   for (const id of ids) {
-    const p = prescribe(id, [], { todayISO: "2000-01-03", phase: Math.max(1, phase), deload, settings });
+    const p = prescribe(id, [], { todayISO, phase: Math.max(1, phase), deload, settings });
     for (const b of p.blocks) if (!b.optional) for (const i of b.items) {
       const g = exInfo(i.ex).group;
       if (GROUPS[g]) out[g] = (out[g] || 0) + i.sets;
