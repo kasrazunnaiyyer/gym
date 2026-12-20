@@ -736,7 +736,30 @@ export const EXERCISES = {
     mistakes: ["Arching the back to swing higher."],
   },
 
+  arm_circle: {
+    name: "Arm circles",
+    short: "Arm circles",
+    kind: "warmup",
+    load: "none",
+    noImage: true,
+    muscles: "Shoulders",
+    setup: "Stand tall, arms straight out to the sides.",
+    cues: ["Ten circles forward, ten back.", "Start small and let them grow."],
+    mistakes: ["Shrugging the shoulders to the ears.", "Rushing."],
+  },
+
   // ---------- Cardio ----------
+  stair_climber: {
+    name: "Stairs machine",
+    short: "Stairs",
+    kind: "cardio",
+    load: "none",
+    noImage: true,
+    muscles: "Heart and lungs, legs, glutes",
+    setup: "Start on a low level. Stand tall, whole foot on each step.",
+    cues: ["Easy: you can talk in full sentences.", "Hands rest on the rails for balance; the legs carry you.", "Push through the heel of each step."],
+    mistakes: ["Leaning on the rails and hanging off them.", "Tiptoeing: calves burn out before you are warm."],
+  },
   bike: {
     name: "Stationary bike",
     short: "Bike",

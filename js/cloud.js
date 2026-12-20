@@ -102,6 +102,14 @@ export async function getDoc() {
   return Array.isArray(r.data) && r.data.length ? r.data[0] : null;
 }
 
+// The pictures an app shows (the dishes of the menu): [{ key, mime, data }], data in base64.
+// Readable only by the signed-in owner; fetched once per change and kept on the phone.
+export async function getMedia() {
+  const r = await call(`/rest/v1/app_media?app=eq.${APP}&select=key,mime,data`, { token: await token(), ms: 30000 });
+  if (!r.ok) throw new Error(errText(r));
+  return Array.isArray(r.data) ? r.data : [];
+}
+
 // Writes the document only if nobody wrote since `seen` (the updated_at read before the merge).
 // Returns the new updated_at, or null when another device wrote in between.
 export async function putDoc(doc, seen, device) {

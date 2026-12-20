@@ -8,7 +8,7 @@ import * as FX from "./fx.js";
 import * as S from "./store.js";
 import * as L from "./load.js";
 import { EXERCISES, ex as exInfo } from "./exercises.js";
-import { SESSIONS, CARDIO, MOBILITY, TRAVEL, WARMUP, CHECKS } from "./program.js";
+import { SESSIONS, CARDIO, MOBILITY, TRAVEL, WARMUP, WARM_SLOTS, warmSwap, CHECKS } from "./program.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, SVG, plural, shortDate } from "./ui.js";
 
 let C = null; // context from app.js: { db, today(), settings(), render(), guide(id), finishScreen(data) }
@@ -211,6 +211,7 @@ function warmIntro(rec) {
     <h1 class="step-title gradient">Get warm</h1>
     <p class="muted" style="margin:0">${plural(w.length, "move")}, about ${min} minutes. One at a time: do it, tap Done, the next one comes up.</p>
     <div class="wlist">${w.map((x) => `<button class="wrow" data-act="guide" data-ex="${x.ex}">${thumb(x.ex)}<div><b>${esc(exName(x.ex))}</b><span>${esc(x.text)}</span></div><i>${SVG.info}</i></button>`).join("")}</div>
+    ${w.some((x) => x.slot === "machine") ? `<button class="btn block" data-act="warm-swap" data-slot="machine">Another machine: stairs, treadmill, rower</button>` : ""}
     <button class="start" data-act="warm-start">Start warm-up</button>
     <button class="btn quiet block" data-act="warm-skip">Skip the warm-up</button>
   </div>`;
@@ -239,8 +240,38 @@ function warmStep(rec, i) {
     ${media}
     ${(x.cues || E1.cues || []).length ? `<ul class="cues">${(x.cues || E1.cues).slice(0, 2).map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
     <button class="start${x.sec && warmLeft(rec, x) <= 0 ? " ready" : ""}" id="warmNext" data-act="warm-next">${last ? "Done, start lifting" : "Done, next"}</button>
-    <div class="row center"><button class="btn quiet" data-act="guide" data-ex="${x.ex}">How to do it</button><button class="btn quiet" data-act="warm-next" data-skip="1">Skip</button></div>
+    <div class="row center">${x.slot ? `<button class="btn quiet" data-act="warm-swap" data-slot="${x.slot}">Change</button>` : ""}<button class="btn quiet" data-act="guide" data-ex="${x.ex}">How to do it</button><button class="btn quiet" data-act="warm-next" data-skip="1">Skip</button></div>
   </div>`;
+}
+
+// Another machine for the five easy minutes, or another shoulder move. The pick is remembered.
+function warmSwapSheet(rec, slotId) {
+  const slot = WARM_SLOTS[slotId];
+  if (!slot) return true;
+  const cur = (rec.plan.warmup.find((x) => x.slot === slotId) || {}).ex;
+  openSheet(`<div class="guide">
+    <div class="eyebrow">Warm-up</div>
+    <h2>${esc(slot.title)}</h2>
+    <p>${esc(slot.note)} Your pick is kept for the next sessions.</p>
+    <div class="sheet-list">${slot.options
+      .filter((o) => EXERCISES[o.ex])
+      .map((o) => `<button class="option${o.ex === cur ? " on" : ""}" data-wswap="${o.ex}"><b>${esc(exInfo(o.ex).name)}</b><span>${esc(exInfo(o.ex).muscles || "")}</span>${thumb(o.ex)}</button>`)
+      .join("")}</div>
+    <button class="btn block" data-close>Keep it</button>
+  </div>`);
+  $$("[data-wswap]", $("#sheetBody")).forEach((btn) =>
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.wswap;
+      rec.plan.warmup = rec.plan.warmup.map((x) => (x.slot === slotId ? warmSwap(x, id) : x));
+      S.upsert(C.db, rec);
+      C.setSettings({ warm: { ...(C.settings().warm || {}), [slotId]: id } });
+      closeSheet();
+      FX.SFX.tap();
+      toast(`Warm-up: ${exInfo(id).short || exInfo(id).name}`);
+      C.render();
+    }),
+  );
+  return true;
 }
 
 function toolBtns(it, bi, ii, noSwap = false) {
@@ -827,6 +858,9 @@ export async function onAct(act, el) {
     case "overview":
       FX.SFX.tap();
       return overviewSheet(rec);
+    case "warm-swap":
+      FX.SFX.tap();
+      return warmSwapSheet(rec, el.dataset.slot);
     case "warm-start":
       rec.ui.wi = 0;
       rec.ui.wAt = Date.now();

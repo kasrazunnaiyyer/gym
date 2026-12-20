@@ -206,20 +206,51 @@ export const WEEK_TARGETS = {
 
 // Each move: what to do (text, also read out), how long when it is timed (sec), and the two
 // things to get right (cues), shown on its own step of the guided warm-up.
-const BIKE = { ex: "bike", text: "5 min easy", sec: 300, cues: ["Easy pace: you can talk in full sentences.", "Let the heart rate climb slowly; no racing."] };
-const PULL_APART = { cues: ["Arms straight, band at chest height.", "Pull it to your chest and squeeze the shoulder blades together."] };
+// A move with a slot can be changed for another that does the same job (WARM_SLOTS); the pick is
+// remembered. His gym has no bands (2026-12-20), so the shoulder move is wall slides by default.
+const BIKE = { slot: "machine", ex: "bike", text: "5 min easy", sec: 300, cues: ["Easy pace: you can talk in full sentences.", "Let the heart rate climb slowly; no racing."] };
+const WALL_SLIDE = { cues: ["Back and forearms on the wall, arms in a W.", "Slide up into a Y and back down, slowly, without shrugging."] };
+const SHOULDERS = { slot: "shoulders", ex: "wall_slide", ...WALL_SLIDE };
 const SQUAT = { ex: "bw_squat", text: "10 slow reps", cues: ["Sit down between your heels, chest up.", "Three seconds down, stand up tall."] };
 export const WARMUP = {
-  upper: [BIKE, { ex: "band_pull_apart", text: "2 sets of 15", ...PULL_APART }],
+  upper: [BIKE, { ...SHOULDERS, text: "2 sets of 10" }],
   lower: [BIKE, SQUAT, { ex: "leg_swing", text: "10 each way, each leg", cues: ["Hold a wall. Swing one leg forward and back, then side to side.", "Loose and relaxed, a little higher each swing."] }],
-  full: [BIKE, { ex: "band_pull_apart", text: "15 reps", ...PULL_APART }, SQUAT],
+  full: [BIKE, { ...SHOULDERS, text: "10 slow reps" }, SQUAT],
 };
+
+// What can stand in for a warm-up move. A machine keeps the move's time and cues; another shoulder
+// move brings its own.
+export const WARM_SLOTS = {
+  machine: {
+    title: "Which machine?",
+    note: "Five easy minutes on any of them warms you up the same.",
+    options: [{ ex: "bike" }, { ex: "stair_climber" }, { ex: "incline_walk" }, { ex: "rower" }, { ex: "cross_trainer" }],
+  },
+  shoulders: {
+    title: "Which shoulder move?",
+    note: "All three wake up the upper back before pressing and pulling.",
+    options: [
+      { ex: "wall_slide", ...WALL_SLIDE },
+      { ex: "arm_circle", text: "10 each way", cues: ["Arms straight out to the sides.", "Ten circles forward, ten back, small to large."] },
+      { ex: "band_pull_apart", text: "15 reps", cues: ["Arms straight, band at chest height.", "Pull it to your chest and squeeze the shoulder blades together."] },
+    ],
+  },
+};
+export function warmSwap(step, exId) {
+  const slot = step.slot && WARM_SLOTS[step.slot];
+  const pick = slot && slot.options.find((o) => o.ex === exId);
+  return pick ? { ...step, ...pick } : step;
+}
+// A session's warm-up with his picks (settings.warm: { machine: "stair_climber", ... }).
+export function warmupFor(kind, picks) {
+  return (WARMUP[kind] || WARMUP.full).map((x) => (x.slot && picks && picks[x.slot] ? warmSwap(x, picks[x.slot]) : x));
+}
 
 export const CARDIO = {
   EASY: {
     name: "Easy cardio",
     minutes: { 0: [30, 40], 1: [30, 40], 2: [40, 45], 3: [40, 45] },
-    machines: ["bike", "incline_walk", "cross_trainer", "rower", "swim", "run_walk"],
+    machines: ["bike", "incline_walk", "stair_climber", "cross_trainer", "rower", "swim", "run_walk"],
     talk: "Easy means you can talk in full sentences.",
   },
   INTERVALS: {

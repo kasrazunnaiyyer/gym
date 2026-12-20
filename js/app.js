@@ -6,6 +6,7 @@ import * as FX from "./fx.js";
 import * as S from "./store.js";
 import * as CLOUD from "./cloud.js";
 import * as F from "./track.js";
+import * as PICS from "./pics.js";
 import * as RUN from "./runner.js";
 import * as L from "./load.js";
 import { EXERCISES, GROUPS, METER, ex as exInfo } from "./exercises.js";
@@ -15,7 +16,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.6.0";
+const APP_VERSION = "1.7.0";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -70,6 +71,7 @@ function render() {
     if (ui.finish) html = renderFinish();
     else if (rec) html = rec.kind === "cardio" ? RUN.renderCardio(rec) : rec.kind === "mobility" ? RUN.renderMobility(rec) : RUN.renderSession(rec);
     else if (ui.tab === "plan") html = renderPlan();
+    else if (ui.tab === "food") html = renderFood();
     else if (ui.tab === "progress") html = renderProgress();
     else if (ui.tab === "library") html = renderLibrary();
     else html = renderToday();
@@ -154,12 +156,10 @@ function renderToday() {
       <div class="row" style="gap:8px">${levelChip()}<button class="icon-btn" data-act="settings" aria-label="Settings">${SVG.gear}</button></div></div>
     ${hero(plan, day)}
     ${changeRow(plan, day)}
-    ${foodCard(plan)}
     ${plan.deload && plan.deload.deload ? checksCard(plan) : ""}
     <div class="card"><div class="row between" style="margin-bottom:12px"><span class="eyebrow">This week</span><button class="btn quiet small" style="min-height:30px;padding:0" data-tab="plan">Full plan ›</button></div>
       <div class="weekstrip">${plan.week.map((d) => `<button class="${dayClass(d)}" data-act="peek" data-date="${d.date}" aria-label="${esc(dayText(d))}"><span class="dot">${glyph(d)}</span>${esc(d.day.toUpperCase())}</button>`).join("")}</div>
       ${plan.targets ? `<div class="muted small" style="margin-top:10px;text-align:center">${plan.liftsDone} of ${plan.targets.lifts} lifts · ${plan.cardioDone} of ${plan.targets.cardio} cardio · tap a day to see it</div>` : ""}</div>
-    ${bodyCard(t)}
     ${mobilityCard(mobilityDone)}
     ${streakCard()}
     ${coachNudge()}
@@ -540,8 +540,21 @@ async function appAct(act, el) {
       render();
       window.scrollTo({ top: 0 });
       return;
-    case "food-add":
-      return foodSheet();
+    case "food-view":
+      ui.foodView = el.dataset.view;
+      render();
+      window.scrollTo({ top: 0 });
+      return;
+    case "food-day":
+      ui.foodDay = ui.foodDay === "y" ? "t" : "y";
+      return render();
+    case "food-sec":
+      ui.foodSec = el.dataset.sec;
+      return render();
+    case "food-log":
+      return logFood(el.dataset.sec, Number(el.dataset.i));
+    case "food-size":
+      return logOther(el.dataset.size);
     case "food-edit":
       return foodEditSheet(el.dataset.id);
     case "measure":
@@ -1186,71 +1199,108 @@ function checksSheet() {
   });
 }
 
-// ---------- Food and body (1.6.0) ----------
-// Two taps for a meal from the menu; anything else by name and size. Weight and tape: one tap, then Save.
+// ---------- Food and body (1.6.0; their own tab, with pictures, in 1.7.0) ----------
+// One tap on a dish logs it; anything else by name and size. Weight and tape: one tap, then Save.
 const fmtN = (x) => Number(x).toLocaleString("en-US");
 function liftDay(plan) {
   const T = (plan && plan.today) || {};
   return T.type === "LIFT" || !!(T.type === "DONE" && T.done && T.done.rec && T.done.rec.kind === "lift");
 }
 
-function foodCard(plan) {
+// A lifting day: today by the plan, an earlier day by what was done.
+function liftOn(iso) {
   const t = today();
-  const list = F.entries(db.records, t);
-  const tot = F.totals(list);
-  const tg = F.target(F.menuOf(settings()), liftDay(plan));
-  const sum = tg ? `<b>${fmtN(tot.kcal)}</b> of ${fmtN(tg.kcal)} kcal${tg.p ? ` · <b>${tot.p}</b> of ${tg.p} g protein` : ""}` : `<b>${fmtN(tot.kcal)}</b> kcal · <b>${tot.p}</b> g protein`;
-  const bar = tg ? `<div class="xpbar"><i style="width:${Math.min(100, Math.round((tot.kcal / tg.kcal) * 100))}%"></i></div>` : "";
-  const rows = list
-    .map((r) => `<button class="foodrow" data-act="food-edit" data-id="${esc(r.id)}"><span>${esc(r.name)}${(r.qty || 1) !== 1 ? ` × ${F.qtyText(r.qty)}` : ""}</span><b>${r.rough ? "about " : ""}${fmtN(F.kcalOf(r))}</b></button>`)
-    .join("");
-  return `<div class="card foodcard"><div class="row between"><span class="eyebrow">Food today</span><button class="btn gold foodadd" data-act="food-add">Add food</button></div>
-    ${list.length ? `<div class="foodsum">${sum}</div>${bar}<div class="foodlist">${rows}</div>` : `<div class="muted small">Nothing logged yet. Tap Add food, then the dish.</div>`}</div>`;
+  if (iso === t) return liftDay(E.planToday(db.records, t, settings(), db.days[t] || {}));
+  return db.records.some((r) => r.kind === "lift" && r.status === "done" && r.date === iso);
+}
+const foodDayISO = () => (ui.foodDay === "y" ? E.addDays(today(), -1) : today());
+
+// The Food tab: what was eaten, then the menu as pictures. One tap on a dish logs one plate.
+function foodTile(it, sec, i, n) {
+  const url = PICS.urlOf(it.pic);
+  return `<button class="foodtile" data-act="food-log" data-sec="${sec}" data-i="${i}" aria-label="${esc(`Log ${it.name}`)}">
+    <span class="ft-pic">${url ? `<img src="${url}" alt="">` : `<span class="ft-none">${esc(it.name.replace(/^[\d\s]+/, "").slice(0, 1).toUpperCase())}</span>`}${n ? `<span class="ft-n">Logged${n > 1 ? ` × ${n}` : ""}</span>` : ""}</span>
+    <b>${esc(it.name)}</b><span class="ft-k">${fmtN(it.kcal)} kcal · ${it.p} g protein${it.note ? ` · ${esc(it.note)}` : ""}</span></button>`;
 }
 
-function foodSheet(sec, iso) {
+function renderFood() {
   const t = today();
-  iso = iso || t;
+  const view = ui.foodView === "body" ? "body" : "food";
+  const top = `<div class="topbar"><div><div class="eyebrow">Food and body</div><div class="muted small">${esc(E.pretty(t))}</div></div>
+      <div class="seg viewseg"><button class="${view === "food" ? "on" : ""}" data-act="food-view" data-view="food">Food</button><button class="${view === "body" ? "on" : ""}" data-act="food-view" data-view="body">Body</button></div></div>`;
+  if (view === "body") return `<section class="screen">${top}${bodyView(t)}</section>`;
+  const iso = foodDayISO();
   const menu = F.menuOf(settings());
-  sec = sec || (menu ? F.sectionAt(new Date().getHours()) : "extra");
-  const tabs = menu ? `<div class="seg foodseg">${F.SECTIONS.map(([id, label]) => `<button class="${id === sec ? "on" : ""}" data-fsec="${id}">${label}</button>`).join("")}</div>` : "";
+  const sec = menu ? ui.foodSec || F.sectionAt(new Date().getHours()) : "extra";
+  const list = F.entries(db.records, iso);
+  const tot = F.totals(list);
+  const tg = F.target(menu, liftOn(iso));
+  const picOf = new Map();
+  if (menu) for (const [id] of F.SECTIONS) for (const it of menu[id] || []) picOf.set(it.key, it.pic);
+  const nums = `<div class="foodnums"><div><b>${fmtN(tot.kcal)}</b><span>${tg ? `of ${fmtN(tg.kcal)} ` : ""}kcal</span></div><div><b>${tot.p}</b><span>${tg && tg.p ? `of ${tg.p} ` : ""}g protein</span></div></div>`;
+  const bar = tg ? `<div class="xpbar"><i style="width:${Math.min(100, Math.round((tot.kcal / tg.kcal) * 100))}%"></i></div>` : "";
+  const rows = list
+    .map((r) => {
+      const url = PICS.urlOf(picOf.get(r.key));
+      return `<button class="foodrow" data-act="food-edit" data-id="${esc(r.id)}"><span class="fr-pic">${url ? `<img src="${url}" alt="">` : ""}</span><span class="fr-name">${esc(r.name)}${(r.qty || 1) !== 1 ? ` × ${F.qtyText(r.qty)}` : ""}</span><b>${r.rough ? "about " : ""}${fmtN(F.kcalOf(r))}</b></button>`;
+    })
+    .join("");
+  const counts = new Map();
+  for (const r of list) if (r.key) counts.set(r.key, (counts.get(r.key) || 0) + 1);
   const items = (menu && menu[sec]) || [];
-  const opts = items.map((it, i) => `<button class="option" data-fi="${i}"><b>${esc(it.name)}</b><span>${fmtN(it.kcal)} kcal · ${it.p} g protein${it.note ? ` · ${esc(it.note)}` : ""}</span></button>`).join("");
   const other =
     sec === "extra"
-      ? `<div><h4>Something else</h4><input id="fText" class="foodtext" autocomplete="off" enterkeyhint="done" placeholder="What was it? Half plate biryani" aria-label="What was it">
-        <div class="muted small" style="margin:6px 0 8px">Type or dictate it, then tap its size.</div>
-        <div class="sheet-list">${F.SIZES.map((z) => `<button class="option" data-fsize="${z.id}"><b>${z.label}</b><span>Counted as about ${fmtN(z.kcal)} kcal</span></button>`).join("")}</div></div>`
+      ? `<div class="card" style="display:grid;gap:10px"><span class="eyebrow">Something else</span>
+      <input id="fText" class="foodtext" autocomplete="off" enterkeyhint="done" placeholder="What was it? Half plate biryani" aria-label="What was it" value="${esc(ui.foodText || "")}">
+      <div class="muted small">Type or dictate it, then tap its size.</div>
+      <div class="sizes">${F.SIZES.map((z) => `<button class="btn" data-act="food-size" data-size="${z.id}"><span>${z.short}</span><small>about ${fmtN(z.kcal)}</small></button>`).join("")}</div></div>`
       : "";
-  openSheet(`<div class="guide"><div class="eyebrow">${iso === t ? "Today" : "Yesterday"}</div><h2>What did you eat?</h2>${tabs}
-    ${menu && menu.hints && menu.hints[sec] ? `<p class="muted small" style="margin:0">${esc(menu.hints[sec])}</p>` : ""}
-    ${other}${opts ? `<div>${other ? "<h4>From the kitchen</h4>" : ""}<div class="sheet-list">${opts}</div></div>` : ""}
-    <button class="btn quiet block small" data-fday>${iso === t ? "It was yesterday" : "Back to today"}</button>
-    <button class="btn block" data-close>Close</button></div>`);
-  const body = $("#sheetBody");
-  const log = (rec) => {
-    S.upsert(db, rec);
-    closeSheet();
-    FX.SFX.tap();
+  return `<section class="screen">${top}
+    <div class="card foodcard"><div class="row between"><span class="eyebrow">${iso === t ? "Eaten today" : "Eaten yesterday"}</span><button class="btn quiet small" style="min-height:30px;padding:0" data-act="food-day">${iso === t ? "Yesterday ›" : "‹ Back to today"}</button></div>
+      ${nums}${bar}${list.length ? `<div class="foodlist">${rows}</div>` : `<div class="muted small">Nothing logged yet. Tap a dish below.</div>`}</div>
+    ${menu ? `<div class="seg foodseg">${F.SECTIONS.map(([id, label]) => `<button class="${id === sec ? "on" : ""}" data-act="food-sec" data-sec="${id}">${label}</button>`).join("")}</div>` : ""}
+    ${menu && menu.hints && menu.hints[sec] ? `<p class="muted small" style="margin:0 4px">${esc(menu.hints[sec])}</p>` : ""}
+    ${other}
+    ${items.length ? `<div class="foodgrid">${items.map((it, i) => foodTile(it, sec, i, counts.get(it.key) || 0)).join("")}</div>` : ""}
+    ${!menu ? `<p class="muted small" style="margin:0 4px">Your menu shows here once you are signed in (Settings, "Sign in to sync").</p>` : ""}
+  </section>`;
+}
+
+function saveFood(rec) {
+  S.upsert(db, rec);
+  FX.SFX.tap();
+  render();
+  toast(`Logged: ${rec.name}`, "Undo", () => {
+    S.removeRecord(db, rec.id);
     render();
-    toast(`Logged: ${rec.name}`, "Undo", () => {
-      S.removeRecord(db, rec.id);
-      render();
-    });
-  };
-  $$("[data-fsec]", body).forEach((b) => b.addEventListener("click", () => foodSheet(b.dataset.fsec, iso)));
-  $$("[data-fi]", body).forEach((b) => b.addEventListener("click", () => log(F.fromMenu(items[+b.dataset.fi], sec, iso, S.nowISO(), S.newId("f")))));
-  $$("[data-fsize]", body).forEach((b) =>
-    b.addEventListener("click", () => {
-      const inp = $("#fText", body);
-      if (!inp.value.trim()) {
-        inp.focus();
-        return toast("Type what it was first.");
-      }
-      log(F.fromText(inp.value, b.dataset.fsize, iso, S.nowISO(), S.newId("f")));
-    }),
-  );
-  $("[data-fday]", body).addEventListener("click", () => foodSheet(sec, iso === t ? E.addDays(t, -1) : t));
+  });
+}
+function logFood(sec, i) {
+  const menu = F.menuOf(settings());
+  const it = menu && menu[sec] && menu[sec][i];
+  if (it) saveFood(F.fromMenu(it, sec, foodDayISO(), S.nowISO(), S.newId("f")));
+}
+function logOther(size) {
+  const inp = $("#fText");
+  const text = ((inp && inp.value) || ui.foodText || "").trim();
+  if (!text) {
+    if (inp) inp.focus();
+    return toast("Type what it was first.");
+  }
+  ui.foodText = "";
+  saveFood(F.fromText(text, size, foodDayISO(), S.nowISO(), S.newId("f")));
+}
+
+// The dishes' pictures come from the signed-in account's private store, once, and stay on the phone.
+function syncPics() {
+  const stamp = settings().menuPics;
+  if (!stamp || !CLOUD.signedIn()) return;
+  PICS.refresh(stamp, CLOUD.getMedia)
+    .then((changed) => {
+      const editing = document.activeElement && document.activeElement.tagName === "INPUT";
+      if (changed && ui.tab === "food" && !RUN.active() && !sheetOpen() && !editing) render();
+    })
+    .catch(() => {});
 }
 
 function foodEditSheet(id) {
@@ -1285,20 +1335,32 @@ function foodEditSheet(id) {
   });
 }
 
-// Weight and the tape, on the Today screen. Height is asked once; body fat is the US Navy tape method.
-function bodyCard(t) {
+// The Body view of the Food tab: weight over time and the tape. Height is asked once; body fat is the US Navy tape method.
+function bodyView(t) {
   const U = SD().unit;
-  const log = (settings().bwLog || []).filter((x) => x && x.d && x.kg > 0).sort((a, b) => (a.d < b.d ? -1 : 1));
-  const lw = log[log.length - 1];
-  const last = F.bodyLog(db.records)[0];
+  const log = (settings().bwLog || []).filter((x) => x && x.d && x.kg > 0).sort((a, b) => (a.d < b.d ? 1 : -1));
+  const tape = F.bodyLog(db.records);
   const cur = F.lastBody(db.records);
-  const bf = F.bodyFat(settings().heightIn, cur.neck, cur.waist);
-  const when = (d) => (d === t ? "today" : shortDate(d, t));
-  const wLine = lw ? `${bwNum(lw.kg, U)} ${U} · ${when(lw.d)}` : "Not logged yet";
-  const mLine = last ? `${bf !== null ? `Body fat about ${Math.round(bf)}% · ` : ""}${cur.waist ? `waist ${cur.waist} in · ` : ""}${when(last.date)}` : "Waist and neck give your body fat";
-  return `<div class="card" style="display:grid;gap:8px"><span class="eyebrow">Body</span>
-    <button class="option" data-act="bodyweight"><b>Weight</b><span>${esc(wLine)}</span></button>
-    <button class="option" data-act="measure"><b>Tape</b><span>${esc(mLine)}</span></button></div>`;
+  const H = settings().heightIn;
+  const bf = F.bodyFat(H, cur.neck, cur.waist);
+  const when = (d) => (d === t ? "Today" : shortDate(d, t));
+  const wRows = log.slice(0, 6).map((x) => `<div class="foodrow"><span class="fr-name">${esc(when(x.d))}</span><b>${esc(bwNum(x.kg, U))} ${U}</b></div>`).join("");
+  const tRows = tape
+    .slice(0, 4)
+    .map((r) => {
+      const b = F.bodyFat(H, r.neck, r.waist);
+      return `<div class="foodrow"><span class="fr-name">${esc(when(r.date))} · waist ${r.waist}, neck ${r.neck}</span><b>${b !== null ? `${Math.round(b)}%` : ""}</b></div>`;
+    })
+    .join("");
+  return `${bodyweightCard(t)}
+    ${wRows ? `<div class="card"><span class="eyebrow">Weights</span><div class="foodlist" style="margin-top:8px">${wRows}</div></div>` : ""}
+    <div class="card" style="display:grid;gap:10px"><div class="row between"><span class="eyebrow">Tape</span><button class="btn gold foodadd" data-act="measure">Measure</button></div>
+      ${
+        tape.length
+          ? `<div class="foodnums"><div><b>${bf !== null ? `${Math.round(bf)}%` : "–"}</b><span>body fat, by tape</span></div><div><b>${cur.waist ?? "–"}</b><span>waist, in</span></div></div>
+        <div class="foodlist">${tRows}</div><div class="muted small">Good to about 3 points either way. The change between two measurements is what to read.</div>`
+          : `<div class="muted small">Waist and neck, every week or two, give your body fat.</div>`
+      }</div>`;
 }
 
 function measureSheet() {
@@ -1536,6 +1598,7 @@ document.addEventListener("click", async (e) => {
   if (el.dataset.tab) {
     if (RUN.active()) return;
     ui.tab = el.dataset.tab;
+    if (ui.tab === "food") Object.assign(ui, { foodDay: "t", foodSec: null });
     ui.finish = null;
     closeSheet();
     FX.SFX.tap();
@@ -1551,7 +1614,8 @@ document.addEventListener("click", async (e) => {
 });
 document.addEventListener("input", (e) => {
   const t = e.target;
-  if (t.dataset.in) RUN.onInput(e);
+  if (t.id === "fText") ui.foodText = t.value;
+  else if (t.dataset.in) RUN.onInput(e);
   else if (t.matches("[data-search]")) filterLibrary(t.value);
   else if (t.dataset.fin) finishInput(e);
 });
@@ -1616,6 +1680,7 @@ document.addEventListener("visibilitychange", async () => {
       db = merged;
       if (!editing && !sheetOpen()) render();
     }
+    syncPics();
   }
 });
 
@@ -1628,6 +1693,7 @@ async function boot() {
   render();
   if (S.sync.unreadable) toast("The saved log could not be read. A copy was kept for the coach.", null, null, 8000);
   RUN.startTicker();
+  PICS.load().then((n) => n && ui.tab === "food" && !RUN.active() && render());
   ui.lastPull = Date.now();
   const merged = await S.pull(() => db);
   if (merged !== db) {
@@ -1636,6 +1702,7 @@ async function boot() {
     RUN.recoverStale();
     render();
   }
+  syncPics();
   // Offline cache. On the PC's local preview it stays off (so edits show at once) unless ?sw=1.
   if ("serviceWorker" in navigator && location.protocol !== "file:" && (!LOCAL || params.has("sw"))) {
     const hadController = !!navigator.serviceWorker.controller;

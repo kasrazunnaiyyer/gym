@@ -1,7 +1,7 @@
 // The decision engine: given the log and today's date, what is today, and how hard.
 // Pure functions, no DOM, no storage: the app and the coach's report tool both use it.
 
-import { SESSIONS, ROTATION, PHASES, TEMPLATE, WEEK_TARGETS, DATES, CARDIO, WARMUP } from "./program.js";
+import { SESSIONS, ROTATION, PHASES, TEMPLATE, WEEK_TARGETS, DATES, CARDIO, WARMUP, warmupFor } from "./program.js";
 import { EXERCISES, STEPS, GROUPS, ex as exInfo } from "./exercises.js";
 import { GAP_TIERS, CARDIO_GAP, DELOAD, PROGRESSION, ROTATION_MIN_SHARE } from "./rules.js";
 import * as L from "./load.js";
@@ -590,7 +590,7 @@ export function prescribe(sessionId, history, ctx) {
     rirText: text,
     note: session.note || null,
     test: !!session.test,
-    warmup: WARMUP[session.kind] || WARMUP.full,
+    warmup: warmupFor(session.kind, S.warm),
     blocks,
     plannedSets,
     phase,
