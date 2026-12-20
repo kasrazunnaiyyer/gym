@@ -1,6 +1,6 @@
 // Offline support: the app shell and images are cached, so the gym's poor signal never matters.
 // Bump VERSION with every release; the old cache is dropped when the new worker takes over.
-const VERSION = "gym-1.12.0-202612201518";
+const VERSION = "gym-1.12.1-202612201530";
 const SHELL = [
   "./",
   "index.html",
@@ -45,32 +45,46 @@ function clean(res) {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers: res.headers });
 }
 
+// One file straight from the network, past the browser's own cache, so a release is never mixed with
+// old files. A dropped download is tried again: one hiccup must not throw the whole update away.
+async function keep(cache, u) {
+  for (let left = 4; ; ) {
+    let gone = false;
+    try {
+      const res = await fetch(new Request(u, { cache: "reload" }));
+      if (!res.ok) {
+        gone = res.status === 404 || res.status === 410;
+        throw new Error(`${u}: ${res.status}`);
+      }
+      return await cache.put(u, clean(res));
+    } catch (err) {
+      if (gone || !--left) throw err;
+      await new Promise((r) => setTimeout(r, 400 * (4 - left)));
+    }
+  }
+}
+// A few at a time: all at once made phones drop some of them.
+async function keepAll(cache, files) {
+  const todo = [...files];
+  await Promise.all(Array.from({ length: 5 }, async () => {
+    while (todo.length) await keep(cache, todo.shift());
+  }));
+}
+
 self.addEventListener("install", (e) => {
   e.waitUntil(
-    caches
-      .open(VERSION)
-      .then((c) =>
-        Promise.all(
-          SHELL.map(async (u) => {
-            // Straight from the network, past the browser's own cache, so a release is never mixed with old files.
-            const res = await fetch(new Request(u, { cache: "reload" }));
-            if (!res.ok) throw new Error(`${u}: ${res.status}`);
-            await c.put(u, clean(res));
-          }),
-        ),
-      )
-      .then(async () => {
-        const cache = await caches.open(VERSION);
-        const manifest = await (await cache.match("audio/coach/manifest.json")).json();
-        const files = [...new Set(Object.values(manifest.clips || {}).map(clip => clip.file).filter(file => /^audio\/coach\/[a-z0-9_-]+\.wav$/.test(file)))];
-        // Prepare the whole small voice pack for the next offline gym session.
-        await Promise.all(files.map(async file => {
-          const response = await fetch(new Request(file, { cache: "reload" }));
-          if (!response.ok) throw new Error(`${file}: ${response.status}`);
-          await cache.put(file, response);
-        }));
-      })
-      .then(() => self.skipWaiting()),
+    (async () => {
+      const cache = await caches.open(VERSION);
+      await keepAll(cache, SHELL);
+      const manifest = await (await cache.match("audio/coach/manifest.json")).json();
+      const files = [...new Set(Object.values(manifest.clips || {}).map((clip) => clip.file).filter((file) => /^audio\/coach\/[a-z0-9_-]+\.wav$/.test(file)))];
+      // Prepare the whole small voice pack for the next offline gym session. Clips an earlier try of
+      // this same release already stored are not fetched again.
+      const missing = [];
+      for (const file of files) if (!(await cache.match(file))) missing.push(file);
+      await keepAll(cache, missing);
+      await self.skipWaiting();
+    })(),
   );
 });
 
