@@ -1,15 +1,26 @@
 // Offline support: the app shell and images are cached, so the gym's poor signal never matters.
 // Bump VERSION with every release; the old cache is dropped when the new worker takes over.
-const VERSION = "gym-1.10.1-202612201110";
+const VERSION = "gym-1.12.0-202612201518";
 const SHELL = [
   "./",
   "index.html",
   "css/gym.css",
+  "css/clean.css",
+  "css/session.css",
+  "css/journey.css",
+  "css/celebrations.css",
   "js/app.js",
+  "js/journey.js",
+  "js/body3d.js",
+  "js/model-viewer.js",
   "js/engine.js",
   "js/load.js",
   "js/rewards.js",
   "js/fx.js",
+  "js/sound.js",
+  "js/coach-voice.js",
+  "js/coach-lines.js",
+  "audio/coach/manifest.json",
   "js/store.js",
   "js/cloud.js",
   "js/track.js",
@@ -48,6 +59,17 @@ self.addEventListener("install", (e) => {
           }),
         ),
       )
+      .then(async () => {
+        const cache = await caches.open(VERSION);
+        const manifest = await (await cache.match("audio/coach/manifest.json")).json();
+        const files = [...new Set(Object.values(manifest.clips || {}).map(clip => clip.file).filter(file => /^audio\/coach\/[a-z0-9_-]+\.wav$/.test(file)))];
+        // Prepare the whole small voice pack for the next offline gym session.
+        await Promise.all(files.map(async file => {
+          const response = await fetch(new Request(file, { cache: "reload" }));
+          if (!response.ok) throw new Error(`${file}: ${response.status}`);
+          await cache.put(file, response);
+        }));
+      })
       .then(() => self.skipWaiting()),
   );
 });
@@ -98,6 +120,7 @@ self.addEventListener("fetch", (e) => {
   if (url.hostname === "fonts.googleapis.com" || url.hostname === "fonts.gstatic.com") return e.respondWith(staleWhileRevalidate("gym-fonts", req, 2500));
   if (url.origin !== self.location.origin) return;
   if (url.pathname.includes("/img/")) return e.respondWith(cacheFirst("gym-img", req));
+  if (url.pathname.includes("/audio/coach/") && url.pathname.endsWith(".wav")) return e.respondWith(cacheFirst(VERSION, req));
   if (req.mode === "navigate") return e.respondWith(staleWhileRevalidate(VERSION, new Request(new URL("index.html", self.registration.scope))));
   e.respondWith(staleWhileRevalidate(VERSION, req));
 });

@@ -85,15 +85,69 @@ export function unguardBack() {
 
 // ---------- Bottom sheet ----------
 let onSheetClose = null;
+let sheetReturnFocus = null;
+let sheetBackground = [];
+let sheetKeyTrapInstalled = false;
+const SHEET_FOCUSABLE = 'a[href], button, input:not([type="hidden"]), select, textarea, [contenteditable="true"], [tabindex]';
+function sheetFocusables(sheet) {
+  return $$(SHEET_FOCUSABLE, sheet).filter((el) => el.tabIndex >= 0 && !el.matches(":disabled") && !el.closest("[inert]") && el.getClientRects().length && getComputedStyle(el).visibility !== "hidden");
+}
+function focusSheetStart(sheet) {
+  // Start at the title so a long sheet is announced from its beginning and does not open the
+  // phone's keyboard automatically. A deliberately autofocus-marked control can opt in.
+  const heading = $("h1, h2, h3, [role=heading]", sheet);
+  const controls = sheetFocusables(sheet);
+  const target = controls.find((el) => el.hasAttribute("autofocus")) || heading || controls[0] || sheet;
+  if (target === heading || target === sheet) target.setAttribute("tabindex", "-1");
+  target.focus({ preventScroll: true });
+}
+function trapSheetFocus(e) {
+  if (e.key !== "Tab") return;
+  const sheet = $("#sheet");
+  if (!sheet || !sheet.classList.contains("open")) return;
+  const items = sheetFocusables(sheet);
+  const first = items[0];
+  const last = items[items.length - 1];
+  const at = document.activeElement;
+  if (!items.length) {
+    e.preventDefault();
+    focusSheetStart(sheet);
+  } else if (e.shiftKey && (at === first || !items.includes(at))) {
+    e.preventDefault();
+    last.focus({ preventScroll: true });
+  } else if (!e.shiftKey && (at === last || !items.includes(at))) {
+    e.preventDefault();
+    first.focus({ preventScroll: true });
+  }
+}
 export function openSheet(html, onClose) {
   guardBack();
   const sheet = $("#sheet");
+  if (!sheet.classList.contains("open")) {
+    sheetReturnFocus = document.activeElement;
+    sheetBackground = [$("#app"), $("#tabs")].filter(Boolean).map((el) => ({ el, inert: el.inert }));
+    for (const { el } of sheetBackground) el.inert = true;
+  }
+  if (!sheetKeyTrapInstalled) {
+    document.addEventListener("keydown", trapSheetFocus);
+    sheetKeyTrapInstalled = true;
+  }
   $("#sheetBody").innerHTML = html;
   sheet.classList.add("open");
   sheet.setAttribute("aria-hidden", "false");
+  const heading = $("h1, h2, h3, [role=heading]", sheet);
+  if (heading) {
+    if (!heading.id) heading.id = "sheetHeading";
+    sheet.setAttribute("aria-labelledby", heading.id);
+    sheet.removeAttribute("aria-label");
+  } else {
+    sheet.removeAttribute("aria-labelledby");
+    sheet.setAttribute("aria-label", "Gym options");
+  }
   onSheetClose = onClose || null;
   const panel = sheet.querySelector(".sheet-panel");
   panel.scrollTop = 0;
+  focusSheetStart(sheet);
 }
 export function closeSheet() {
   const sheet = $("#sheet");
@@ -102,7 +156,16 @@ export function closeSheet() {
   sheet.setAttribute("aria-hidden", "true");
   const cb = onSheetClose;
   onSheetClose = null;
+  const returnTo = sheetReturnFocus;
+  sheetReturnFocus = null;
+  for (const { el, inert } of sheetBackground) el.inert = inert;
+  sheetBackground = [];
   if (cb) cb();
+  // A close callback can render a new screen or open another sheet. Never move focus into a
+  // removed opener or away from a replacement dialog.
+  if (sheet.classList.contains("open")) {
+    if ((!sheetReturnFocus || !sheetReturnFocus.isConnected) && returnTo && returnTo.isConnected) sheetReturnFocus = returnTo;
+  } else if (returnTo && returnTo.isConnected && !returnTo.closest("[inert]")) returnTo.focus({ preventScroll: true });
 }
 export const sheetOpen = () => $("#sheet").classList.contains("open");
 

@@ -8,6 +8,7 @@ import * as CLOUD from "./cloud.js";
 import * as F from "./track.js";
 import * as PICS from "./pics.js";
 import * as CH from "./charts.js";
+import * as JOURNEY from "./journey.js";
 import * as RUN from "./runner.js";
 import * as L from "./load.js";
 import { EXERCISES, GROUPS, METER, ex as exInfo } from "./exercises.js";
@@ -17,7 +18,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.10.1";
+const APP_VERSION = "1.12.0";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -34,9 +35,12 @@ function setSettings(patch) {
 }
 function applyPrefs() {
   const s = settings();
-  FX.prefs.sound = s.sound !== false;
-  FX.prefs.haptics = s.haptics !== false;
-  FX.prefs.voice = s.voice !== false;
+  const theme = s.theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = theme;
+  document.querySelector('meta[name="theme-color"]').content = theme === "dark" ? "#141416" : "#f7f5f2";
+  document.querySelector('meta[name="color-scheme"]').content = theme;
+  document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content = theme === "dark" ? "black-translucent" : "default";
+  FX.setPreferences({ sound: s.sound !== false, soundVolume: s.soundVolume, haptics: s.haptics !== false, voice: s.voice !== false, voiceVolume: s.voiceVolume });
 }
 
 RUN.init({
@@ -51,6 +55,7 @@ RUN.init({
   finishScreen,
   bodyweightSheet,
 });
+JOURNEY.init({ get db() { return db; }, today, settings, setSettings, render });
 const SD = () => E.settingsWithDefaults(settings());
 const UNIT = () => SD().unit;
 // Body weight reads like a scale: tenths of a kg, half pounds.
@@ -83,9 +88,11 @@ function render() {
       <div class="session-actions"><button class="btn" data-act="reload">Reload</button>${rec ? `<button class="btn danger" data-act="drop-active">Discard the open session</button>` : ""}</div></div></section>`;
   }
   $("#app").innerHTML = html;
+  JOURNEY.afterRender();
   // Animate in only when the screen changes, not on every redraw of the same one.
   const key = ui.finish ? "finish" : rec ? `run:${rec.id}:${RUN.stepKey(rec)}` : ui.tab;
   if (key !== ui.screenKey) {
+    if (ui.screenKey === "finish") FX.cancelCelebrations();
     const sameRun = rec && String(ui.screenKey || "").startsWith(`run:${rec.id}:`);
     ui.screenKey = key;
     // Inside a session only the step slides in; the top bar stays put.
@@ -152,27 +159,33 @@ function renderToday() {
   const plan = E.planToday(db.records, t, settings(), day);
   ui.plan = plan;
   const mobilityDone = db.records.some((r) => r.kind === "mobility" && r.status === "done" && r.date === t);
-  return `<section class="screen">
-    <div class="topbar"><div><div class="eyebrow">GOLDEN · Gym</div><div class="muted small">${esc(E.pretty(t))}${plan.programWeek > 0 ? ` · week ${plan.programWeek}` : ""}</div></div>
+  return `<section class="screen today-screen">
+    <div class="topbar"><div><div class="brand-name">GOLDEN<span> / personal training</span></div><div class="muted small">${esc(E.pretty(t))}${plan.programWeek > 0 ? ` · Week ${plan.programWeek}` : ""}</div></div>
       <div class="row" style="gap:8px">${levelChip()}<button class="icon-btn" data-act="settings" aria-label="Settings">${SVG.gear}</button></div></div>
+    <div class="page-heading"><h1>${plan.today.type === "DONE" ? "You showed up." : plan.today.type === "REST" ? "Room to recover." : "Ready when you are."}</h1><p>${plan.today.type === "DONE" ? "Another session in your story." : "Your plan is here. One step at a time."}</p></div>
+    <div class="today-grid"><div class="today-main">
     ${hero(plan, day)}
     ${changeRow(plan, day)}
     ${neckCard(plan)}
     ${plan.deload && plan.deload.deload ? checksCard(plan) : ""}
-    <div class="card"><div class="row between" style="margin-bottom:12px"><span class="eyebrow">This week</span><button class="btn quiet small" style="min-height:30px;padding:0" data-tab="plan">Full plan ›</button></div>
-      <div class="weekstrip">${plan.week.map((d) => `<button class="${dayClass(d)}" data-act="peek" data-date="${d.date}" aria-label="${esc(dayText(d))}"><span class="dot">${glyph(d)}</span>${esc(d.day.toUpperCase())}</button>`).join("")}</div>
-      ${plan.targets ? `<div class="muted small" style="margin-top:10px;text-align:center">${plan.liftsDone} of ${plan.targets.lifts} lifts · ${plan.cardioDone} of ${plan.targets.cardio} cardio · tap a day to see it</div>` : ""}</div>
+    <div class="card week-card"><div class="row between" style="margin-bottom:16px"><h2 class="section-title">Your week</h2><button class="btn quiet small" data-tab="plan">View plan ${SVG.next}</button></div>
+      <div class="weekstrip">${plan.week.map((d) => `<button class="${dayClass(d)}" data-act="peek" data-date="${d.date}" aria-label="${esc(dayText(d))}"><span>${esc(d.day)}</span><span class="dot">${d.status === "done" ? SVG.check : +d.date.slice(8)}</span><span class="week-type">${d.type === "LIFT" || d.type === "TRAVEL" ? "Lift" : ["EASY", "INTERVALS"].includes(d.type) ? "Cardio" : d.type === "OTHER" ? "Sport" : "Rest"}</span></button>`).join("")}</div>
+      ${plan.targets ? `<div class="week-counts"><span><b>${plan.liftsDone}/${plan.targets.lifts}</b> lifts</span><span><b>${plan.cardioDone}/${plan.targets.cardio}</b> cardio</span></div>` : ""}</div>
+    </div><aside class="today-side">
+    <button class="card checkin-card" data-act="journey-soreness"><span class="checkin-icon">${SVG.check}</span><span><b>How's your body?</b><small>A quick soreness check-in</small></span>${SVG.next}</button>
+    ${JOURNEY.todaySummary()}
     ${mobilityCard(mobilityDone)}
-    ${streakCard()}
+    <button class="card studio-link" data-act="open-studio"><span class="eyebrow">Dream studio</span><b>Picture your progress.</b><span class="muted small">Your measurements. Your goals.</span><span class="text-link">Explore your shape ${SVG.next}</span></button>
     ${coachNudge()}
     ${installCard()}
+    </aside></div>
   </section>`;
 }
 
 function hero(plan, day) {
   const T = plan.today;
   const reasons = (T.reasons || []).map((r) => `<li>${esc(r)}</li>`).join("");
-  const rl = reasons ? `<ul class="reasons">${reasons}</ul>` : "";
+  const rl = reasons ? `<details class="plan-reasons"><summary>Why this session?</summary><ul class="reasons">${reasons}</ul></details>` : "";
   if (T.type === "PRE") {
     const p = E.prescribe("INTRO", db.records, { todayISO: E.settingsWithDefaults(settings()).intro, phase: 0, settings: settings() });
     return `<section class="hero rest"><div class="eyebrow">Not yet</div><h1 class="hero-title gradient">Soon</h1>${rl}
@@ -193,27 +206,31 @@ function hero(plan, day) {
     if (id === "TRAVEL") {
       return `<section class="hero"><div class="eyebrow">Today · no gym</div><h1 class="hero-title gradient">Room circuit</h1>
         <div class="hero-sub"><span>${esc(TRAVEL.focus)}</span><span>${TRAVEL.rounds} rounds</span></div>${rl}
-        <button class="start" data-act="start">Start</button>
-        <div class="preview">${TRAVEL.items.map((it) => `<button class="pv" data-act="guide" data-ex="${it.ex}">${thumb(it.ex)}<b>${esc(exInfo(it.ex).short || exInfo(it.ex).name)}</b><span class="pv-sets">${esc(it.reps)}</span></button>`).join("")}</div></section>`;
+        <button class="start" data-act="start">Start circuit ${SVG.next}</button>
+        <details class="session-preview"><summary>${TRAVEL.items.length} exercises <span>View session</span></summary><div class="preview">${TRAVEL.items.map((it) => `<button class="pv" data-act="guide" data-ex="${it.ex}">${thumb(it.ex)}<b>${esc(exInfo(it.ex).short || exInfo(it.ex).name)}</b><span class="pv-sets">${esc(it.reps)}</span></button>`).join("")}</div></details></section>`;
     }
     const p = E.prescribe(id, db.records, { todayISO: plan.date, phase: plan.phase, ramp: plan.ramp, deload: plan.deload && plan.deload.deload, settings: settings() });
     const S1 = SESSIONS[id];
-    return `<section class="hero"><div class="eyebrow">Today · ${esc(PHASES[p.phase] ? PHASES[p.phase].name : "")}${p.deload ? " · deload" : ""}</div>
-      <h1 class="hero-title gradient">${esc(S1.name)}</h1>
-      <div class="hero-sub"><span>${esc(S1.focus)}</span><span>~${p.minutes} min</span><span>${p.test ? "One all-out set each" : `Stop ${esc(p.rirText)} reps short`}</span></div>
-      ${rl}
-      <button class="start" data-act="start">Start</button>
-      <div class="preview">${previewRows(p)}</div></section>`;
+    const items = p.blocks.flatMap(b => b.items);
+    const setCount = items.reduce((n, it) => n + it.sets, 0);
+    return `<section class="hero"><div class="row between"><span class="session-label">Today's session</span><span class="muted small">${p.deload ? "Deload" : esc(PHASES[p.phase] ? PHASES[p.phase].name : "")}</span></div>
+      <h2 class="hero-title">${esc(S1.name)}</h2>
+      <p class="hero-focus">${esc(S1.focus)}</p>
+      <div class="session-metrics"><div><b>~${p.minutes}<small> min</small></b><span>at your pace</span></div><div><b>${items.length}</b><span>exercises</span></div><div><b>${setCount}</b><span>working sets</span></div></div>
+      <button class="start" data-act="start">Start session ${SVG.next}</button>
+      <div class="session-route"><span>Warm up</span>${SVG.next}<span>Train</span>${SVG.next}<span>Finish</span></div>
+      <details class="session-preview"><summary>${items.length} exercises <span>View session</span></summary><div class="preview">${previewRows(p)}</div><p class="muted small">${p.test ? "One all-out set each" : `Stop ${esc(p.rirText)} reps short`}</p></details>
+      ${rl}</section>`;
   }
   if (T.type === "EASY" || T.type === "INTERVALS") {
     const iv = T.type === "INTERVALS";
     const c = E.cardioFor(T.type, Math.max(1, plan.phase), plan.date, settings());
     const hr = E.hrZones(E.settingsWithDefaults(settings()));
     return `<section class="hero cardio"><div class="eyebrow">Today · cardio</div>
-      <h1 class="hero-title" style="color:#dff9ff;text-shadow:0 0 30px rgba(41,227,255,.4)">${iv ? "4 × 4" : "Easy cardio"}</h1>
+      <h2 class="hero-title">${iv ? "4 × 4 intervals" : "Easy cardio"}</h2>
       <div class="hero-sub">${iv ? `<span>40 min</span><span>4 hard bouts of 4 min</span><span>HR ${hr.hard[0]}+ when hard</span>` : `<span>${c.range[0]}–${c.range[1]} min</span><span>HR ${hr.easy[0]}–${hr.easy[1]}</span><span>Talk pace</span>`}</div>
       ${rl}
-      <button class="start cyan" data-act="start">Start</button></section>`;
+      <button class="start cyan" data-act="start">Start cardio ${SVG.next}</button></section>`;
   }
   // Rest
   return `<section class="hero rest"><div class="eyebrow">Today</div><h1 class="hero-title gradient">Rest</h1>
@@ -450,7 +467,7 @@ function renderPlan() {
   }
 
   return `<section class="screen">
-    <div class="topbar"><div><div class="eyebrow">Plan</div><div class="muted small">${plan.programWeek > 0 ? `Program week ${plan.programWeek}` : "Before week 1"}</div></div><button class="icon-btn" data-act="settings" aria-label="Settings">${SVG.gear}</button></div>
+    <div class="topbar"><div class="page-heading"><h1>Your plan</h1><p>${plan.programWeek > 0 ? `Program week ${plan.programWeek}` : "Before week 1"}</p></div><button class="icon-btn" data-act="settings" aria-label="Settings">${SVG.gear}</button></div>
     <div class="card" style="display:grid;gap:14px">
       <span class="eyebrow">Where you are</span>
       <div class="psteps">${steps}</div>
@@ -583,6 +600,18 @@ async function appAct(act, el) {
       render();
       window.scrollTo({ top: 0 });
       return;
+    case "open-studio":
+      ui.tab = "progress";
+      ui.progView = "studio";
+      render();
+      window.scrollTo({ top: 0 });
+      return;
+    case "open-progress":
+      ui.tab = "progress";
+      ui.progView = "overview";
+      render();
+      window.scrollTo({ top: 0 });
+      return;
     case "body-range":
       ui.bodyRange = el.dataset.r;
       return render();
@@ -651,7 +680,8 @@ function finishScreen({ rec, before, title, small }) {
   const nDone = db.records.filter((r) => r.status === "done" && ["lift", "travel", "cardio", "other"].includes(r.kind)).length;
   const word = TITLES[nDone % TITLES.length];
   const fact = small ? null : nextFact();
-  ui.finish = { rec, rw, title, small, word, fact, insight: small ? null : dayLine(rec.day) || insightFor(rec, before), beforeXP: rw.total - rw.xp, lucky: R.lucky(rec) };
+  const points = Math.max(0, JOURNEY.rewardWallet(db.records, t).earned - JOURNEY.rewardWallet(before, t).earned);
+  ui.finish = { rec, rw, title, small, word, fact, points, insight: small ? null : dayLine(rec.day) || insightFor(rec, before), beforeXP: rw.total - rw.xp, lucky: R.lucky(rec) };
   ui.after = () => {
     const bar = $("#finXP");
     if (bar) bar.style.width = `${Math.round(rw.level.pct * 100)}%`;
@@ -666,7 +696,7 @@ function finishScreen({ rec, before, title, small }) {
   if (rw.levelUp) FX.levelUp(rw.levelUp, R.tierFor(rw.levelUp).name);
   rw.badges.forEach((b, i) => FX.badge(b.name, (rw.levelUp ? 3200 : 1800) + i * 1500));
   if (rw.muscles.length && !small) FX.badge(rw.muscles.map((m) => `${m.name} level ${m.level}`).join(", "), (rw.levelUp ? 3200 : 1800) + rw.badges.length * 1500);
-  if (ui.finish.lucky && !small) setTimeout(() => FX.banner("Lucky session: double XP"), 2400);
+  if (ui.finish.lucky && !small) FX.banner("Lucky session: double XP", 2400);
 }
 
 function renderFinish() {
@@ -706,6 +736,7 @@ function renderFinish() {
     <h1 class="gradient">${esc(f.small ? "Done" : f.word)}</h1>
     ${streakLine}
     <div class="stats">${tiles.map(([b, s]) => `<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("")}</div>
+    ${f.points ? `<div class="finish-points"><b>+${f.points} reward points</b><span>${f.points > JOURNEY.POINTS.day ? "Your weekly consistency bonus is in, too." : "One more day of showing up."}</span></div>` : ""}
     ${nextUpsCard(r)}
     ${prs ? `<div class="pr-list">${prs}</div>` : ""}
     ${badges}
@@ -792,11 +823,14 @@ function insightFor(rec, before) {
 
 const KEY_LIFTS = ["db_shoulder_press", "cable_lateral", "db_lateral", "lat_pulldown", "pull_up", "single_arm_cable_row", "incline_db_press", "chest_press", "chest_supported_row", "hack_squat", "rdl", "bulgarian_split_squat", "leg_press", "incline_db_curl", "preacher_curl", "overhead_rope_ext"];
 
-// Progress has two views: Body (weight, tape, food over time) and Training.
+// Overview keeps motivation together; details and personal goals each have their own view.
 function renderProgress() {
   const t = today();
-  const view = ui.progView === "training" ? "training" : "body";
-  const top = `<div class="topbar"><div class="seg viewseg"><button class="${view === "body" ? "on" : ""}" data-act="prog-view" data-view="body">Body</button><button class="${view === "training" ? "on" : ""}" data-act="prog-view" data-view="training">Training</button></div><button class="icon-btn" data-act="settings" aria-label="Settings">${SVG.gear}</button></div>`;
+  const view = ["body", "training", "studio"].includes(ui.progView) ? ui.progView : "overview";
+  const top = `<div class="topbar"><div class="page-heading"><h1>Your progress</h1><p>Small steps, adding up.</p></div><button class="icon-btn" data-act="settings" aria-label="Settings">${SVG.gear}</button></div>
+    <div class="seg progress-tabs" role="group" aria-label="Progress views">${[["overview", "Overview"], ["body", "Body"], ["training", "Training"], ["studio", "Studio"]].map(([id, name]) => `<button class="${view === id ? "on" : ""}" aria-pressed="${view === id}" data-act="prog-view" data-view="${id}">${name}</button>`).join("")}</div>`;
+  if (view === "overview") return `<section class="screen progress-screen">${top}${JOURNEY.renderOverview()}</section>`;
+  if (view === "studio") return `<section class="screen progress-screen">${top}${JOURNEY.renderStudio()}</section>`;
   if (view === "body") return `<section class="screen">${top}${bodyView(t)}</section>`;
   const xp = R.xpFor(db.records, t);
   const lv = R.levelFor(xp);
@@ -1049,7 +1083,7 @@ function renderLibrary() {
     ["travel", "Room circuit", "When there's no gym"],
   ];
   return `<section class="screen">
-    <div class="topbar"><div class="eyebrow">Library</div><span class="muted small">${Object.keys(EXERCISES).length} exercises</span></div>
+    <div class="topbar"><div class="page-heading"><h1>Exercise library</h1><p>${Object.keys(EXERCISES).length} movements, with cues and alternatives.</p></div></div>
     <div class="alts">${explain.map(([k, t, s]) => `<button class="chip" data-act="explain" data-k="${k}" style="display:grid;gap:0;min-height:52px;padding:6px 16px;text-align:left"><b style="color:var(--ink)">${esc(t)}</b><span class="small">${esc(s)}</span></button>`).join("")}</div>
     <input class="search" type="search" placeholder="Search exercises" data-search aria-label="Search exercises">
     <div class="alts" role="group">${LIB.map(([k, l]) => `<button class="chip" data-act="lib" data-k="${k}" aria-pressed="${ui.lib === k}">${l}</button>`).join("")}</div>
@@ -1299,8 +1333,8 @@ function foodTile(it, sec, n, small) {
 
 function renderFood() {
   const t = today();
-  const top = `<div class="topbar"><div><div class="eyebrow">Food</div><div class="muted small">${esc(E.pretty(t))}</div></div></div>`;
   const iso = foodDayISO();
+  const top = `<div class="topbar"><div class="page-heading"><h1>Your food</h1><p>${esc(E.pretty(iso))}</p></div><button class="icon-btn" data-act="settings" aria-label="Settings">${SVG.gear}</button></div>`;
   const menu = F.menuOf(settings());
   const sec = menu ? ui.foodSec || F.sectionAt(new Date().getHours()) : "extra";
   const list = F.entries(db.records, iso);
@@ -1338,7 +1372,7 @@ function renderFood() {
       : grp === "dishes"
         ? `<div class="foodgrid">${dishes.map((it) => foodTile(it, sec, counts.get(it.key) || 0, false)).join("")}</div>`
         : `<div class="foodgrid three">${group.items.map((it) => foodTile(it, sec, counts.get(it.key) || 0, true)).join("")}</div>`;
-  return `<section class="screen">${top}
+  return `<section class="screen food-screen">${top}
     <div class="card foodcard"><div class="row between"><span class="eyebrow">${iso === t ? "Eaten today" : "Eaten yesterday"}</span><button class="btn quiet small" style="min-height:30px;padding:0" data-act="food-day">${iso === t ? "Yesterday ›" : "‹ Back to today"}</button></div>
       ${nums}${bar}${list.length ? `<div class="foodlist">${rows}</div>` : `<div class="muted small">Nothing logged yet. Tap a dish below.</div>`}</div>
     ${menu ? `<div class="seg foodseg">${F.SECTIONS.map(([id, label]) => `<button class="${id === sec ? "on" : ""}" data-act="food-sec" data-sec="${id}">${label}</button>`).join("")}</div>` : ""}
@@ -1592,7 +1626,7 @@ function bodyLogSheet() {
   });
 }
 
-// The tape. Only the rows in gold are saved, so a number not taken today is never recorded as if it were.
+// The tape. Only selected rows are saved, so a number not taken today is never recorded as if it were.
 function measureSheet() {
   const t = today();
   const cur = F.lastBody(db.records);
@@ -1605,7 +1639,7 @@ function measureSheet() {
       <input inputmode="decimal" enterkeyhint="done" autocomplete="off" data-mi="${f.id}" value="${cur[f.id] ?? ""}" placeholder="in" aria-label="${esc(f.name)}, inches">
       <button class="mstep" data-md="0.25" data-mf="${f.id}" aria-label="${esc(f.name)}, plus a quarter inch">+</button></div>`;
   openSheet(`<div class="guide"><div class="eyebrow">Measurements, in inches</div><h2>Measure</h2>
-    <p class="muted small" style="margin:0">Morning, relaxed, tape level and snug. Each starts at your last number. Only the gold rows are saved: tap a name to switch it on or off.</p>
+    <p class="muted small" style="margin:0">Morning, relaxed, tape level and snug. Each starts at your last number. Only selected rows are saved: tap a name to switch it on or off.</p>
     <div class="msets">${FIELDS.map(row).join("")}</div>
     <button class="start" id="mSave">Save</button>
     <button class="btn quiet block" data-close>Cancel</button></div>`);
@@ -1721,13 +1755,15 @@ function signInSheet(note = "") {
 function settingsSheet() {
   const s = E.settingsWithDefaults(settings());
   const raw = settings();
+  const coachLevel = typeof raw.voiceVolume === "number" && Number.isFinite(raw.voiceVolume) ? Math.max(0, Math.min(100, raw.voiceVolume)) : 85;
+  const coachInfo = () => FX.voiceStatus().ready ? "AI-generated coach voice · expressive cues saved with the app." : "Device voice fallback · coach audio is unavailable.";
   const SUB = {
     intervalsCleared: ["Off: Saturdays stay easy cardio until you turn this on.", "On: Saturdays are the 4×4 once the full program starts."],
     neckCleared: ["Off. Tap to answer one question first.", "On: two light moves at the end of three sessions a week."],
     thuClosed: ["Off: Thursday can take a lift the week still needs.", "On: Thursday is always easy cardio without the gym."],
   };
   const subFor = (k, on, sub) => (SUB[k] ? SUB[k][on ? 1 : 0] : sub);
-  const tog = (k, title, sub, on) => `<button class="option ${on ? "on" : ""}" data-tog="${k}" data-sub="${esc(sub)}"><b>${esc(title)}</b><span>${esc(subFor(k, on, sub))}</span><i class="toggle"></i></button>`;
+  const tog = (k, title, sub, on) => `<button class="option ${on ? "on" : ""}" aria-pressed="${on}" data-tog="${k}" data-sub="${esc(sub)}"><b>${esc(title)}</b><span>${esc(subFor(k, on, sub))}</span><i class="toggle"></i></button>`;
   const swaps = Object.entries(s.swaps || {}).filter(([a, b]) => EXERCISES[a] && EXERCISES[b]);
   // Dumbbells change together, so they show as one line.
   const ownAll = Object.entries(s.units || {}).filter(([id, u]) => EXERCISES[id] && u !== s.unit);
@@ -1735,6 +1771,21 @@ function settingsSheet() {
   const own = ownAll.filter(([id]) => EXERCISES[id].load !== "db").map(([id, u]) => [id, u, EXERCISES[id].short || EXERCISES[id].name]);
   if (dbOwn) own.unshift([dbOwn[0], dbOwn[1], "Dumbbells"]);
   openSheet(`<div class="guide"><h2>Settings</h2>
+    <div><h4>Appearance</h4><div class="seg" role="group" aria-label="Color theme">${[["dark", "Dark"], ["light", "Light"]].map(([id, name]) => `<button class="${(raw.theme === "light" ? "light" : "dark") === id ? "on" : ""}" aria-pressed="${(raw.theme === "light" ? "light" : "dark") === id}" data-theme-pick="${id}">${name}</button>`).join("")}</div></div>
+    <div class="sound-settings"><h4>Sound & feedback</h4>
+      ${tog("sound", "Sound effects", "Soft chimes for saved sets and timer alerts.", raw.sound !== false)}
+      <label class="sound-volume" for="soundVolume"><span>Effects volume</span><output id="soundVolumeValue" for="soundVolume">${FX.soundVolume(raw.soundVolume)}%</output></label>
+      <input class="sound-slider" id="soundVolume" type="range" min="0" max="100" step="5" value="${FX.soundVolume(raw.soundVolume)}" ${raw.sound === false ? "disabled" : ""}>
+      <div class="sound-previews" role="group" aria-label="Preview sound effects">${[["set", "Set saved"], ["restDone", "Rest over"], ["fanfare", "Session done"]].map(([id, name]) => `<button class="btn" data-sound-preview="${id}" ${raw.sound === false || FX.soundVolume(raw.soundVolume) === 0 ? "disabled" : ""}>${SVG.play}<span>${name}</span></button>`).join("")}</div>
+      <p class="muted small sound-hint">Tap a cue to listen. Your phone volume also applies.</p>
+      <div class="reward-previews"><span class="muted small">Try a celebration · preview only</span><div class="sound-previews" role="group" aria-label="Preview celebrations">${[["pr", "New PR"], ["level", "Level up"], ["session", "Workout done"]].map(([id, name]) => `<button class="btn" data-reward-preview="${id}">${name}</button>`).join("")}</div></div>
+      ${tog("haptics", "Vibration", "Taps and timer alerts. Not on iPhone.", raw.haptics !== false)}
+      ${tog("voice", "Voice cues", "Warm-up, interval and mobility guidance. Separate from sound effects.", raw.voice !== false)}
+      <label class="sound-volume" for="voiceVolume"><span>Coach volume</span><output id="voiceVolumeValue" for="voiceVolume">${coachLevel}%</output></label>
+      <input class="sound-slider" id="voiceVolume" type="range" min="0" max="100" step="5" value="${coachLevel}" ${raw.voice === false ? "disabled" : ""}>
+      <button class="btn block" data-coach-preview ${raw.voice === false || coachLevel === 0 ? "disabled" : ""}>${SVG.play} Hear your coach</button>
+      <p class="muted small sound-hint" id="coachVoiceStatus">${coachInfo()}</p>
+    </div>
     <div><h4>Weights in</h4><div class="seg">${["kg", "lb"].map((x) => `<button class="${x === s.unit ? "on" : ""}" data-sunit="${x}">${x === "kg" ? "Kilograms" : "Pounds"}</button>`).join("")}</div>
       ${own.length ? `<div class="sheet-list" style="margin-top:8px">${own.map(([id, u, name]) => `<button class="option" data-ununit="${id}"><b>${esc(name)} in ${u}</b><span>Its own unit. Tap to use the default.</span></button>`).join("")}</div>` : `<p class="muted small" style="margin:6px 0 0">One machine in the other unit? Tap the unit under its weight during the session.</p>`}</div>
     <div class="sheet-list">
@@ -1743,9 +1794,6 @@ function settingsSheet() {
       ${tog("intervalsCleared", "4×4 intervals cleared", "", s.intervalsCleared)}
       ${tog("neckCleared", "Neck work", "", s.neckCleared)}
       ${tog("thuClosed", "Gym closed on Thursdays", "", s.thuClosed)}
-      ${tog("sound", "Sound", "Set sounds, rest timer, fanfare.", raw.sound !== false)}
-      ${tog("haptics", "Vibration", "Taps and timer alerts. Not on iPhone.", raw.haptics !== false)}
-      ${tog("voice", "Voice cues", "Spoken cues in intervals and mobility.", raw.voice !== false)}
     </div>
     ${Object.keys(raw.plates || {}).filter((id) => EXERCISES[id]).length ? `<div><h4>Plate stacks</h4><div class="sheet-list">${Object.entries(raw.plates).filter(([id]) => EXERCISES[id]).map(([id, kg]) => `<button class="option" data-plate="${id}"><b>${esc(EXERCISES[id].short || EXERCISES[id].name)}: one plate = ${esc(String(kg))} kg</b><span>Your estimate. Tap to enter the real weight when the gym tells you; past sets update.</span></button>`).join("")}</div></div>` : ""}
     ${swaps.length ? `<div><h4>Saved swaps</h4><div class="sheet-list">${swaps.map(([a, b]) => `<button class="option" data-unswap="${a}"><b>${esc(EXERCISES[b].short || EXERCISES[b].name)}</b><span>Instead of ${esc(EXERCISES[a].short || EXERCISES[a].name)}. Tap to undo.</span></button>`).join("")}</div></div>` : ""}
@@ -1759,6 +1807,49 @@ function settingsSheet() {
     <p class="muted small">Program ${esc(PROGRAM_VERSION)} · app ${APP_VERSION}</p>
     <button class="btn block" data-close>Close</button></div>`);
   const body = $("#sheetBody");
+  const soundControls = () => {
+    const muted = settings().sound === false;
+    $("#soundVolume", body).disabled = muted;
+    $$("[data-sound-preview]", body).forEach(b => { b.disabled = muted || FX.soundVolume(settings().soundVolume) === 0; });
+  };
+  const voiceControls = () => {
+    const muted = settings().voice === false;
+    $("#voiceVolume", body).disabled = muted;
+    $("[data-coach-preview]", body).disabled = muted || settings().voiceVolume === 0;
+  };
+  $("#voiceVolume", body).addEventListener("input", e => {
+    const volume = Number(e.target.value);
+    setSettings({ voiceVolume: volume });
+    if (volume > 0) FX.unlockAudio();
+    $("#voiceVolumeValue", body).textContent = `${volume}%`;
+    voiceControls();
+  });
+  $("[data-coach-preview]", body).addEventListener("click", () => {
+    FX.unlockAudio();
+    FX.say("Wall slides. 2 sets of 10.");
+  });
+  FX.initVoice().then(() => { const status = $("#coachVoiceStatus"); if (status) status.textContent = coachInfo(); });
+  $("#soundVolume", body).addEventListener("input", e => {
+    const volume = Number(e.target.value);
+    setSettings({ soundVolume: volume });
+    if (volume > 0) FX.unlockAudio();
+    $("#soundVolumeValue", body).textContent = `${volume}%`;
+    soundControls();
+  });
+  $$("[data-sound-preview]", body).forEach(b => b.addEventListener("click", () => {
+    FX.unlockAudio();
+    FX.previewSound(b.dataset.soundPreview);
+  }));
+  $$("[data-reward-preview]", body).forEach(b => b.addEventListener("click", () => {
+    FX.unlockAudio();
+    FX.previewCelebration(b.dataset.rewardPreview);
+  }));
+  $$("[data-theme-pick]", body).forEach(b => b.addEventListener("click", () => {
+    setSettings({ theme: b.dataset.themePick });
+    settingsSheet();
+    render();
+    $("#sheetBody [data-theme-pick].on")?.focus();
+  }));
   $$("[data-tog]", body).forEach((b) =>
     b.addEventListener("click", () => {
       const k = b.dataset.tog;
@@ -1766,8 +1857,14 @@ function settingsSheet() {
       const cur = k === "intervalsCleared" || k === "neckCleared" ? !!now[k] : now[k] !== false; // off until switched on
       if (k === "neckCleared" && !cur) return neckSheet();
       setSettings({ [k]: !cur });
+      // The pointerdown happened while muted. Unlock again after enabling, while
+      // this click still has the mobile browser's user-gesture permission.
+      if (!cur && (k === "sound" || k === "voice")) FX.unlockAudio();
       b.classList.toggle("on", !cur);
+      b.setAttribute("aria-pressed", String(!cur));
       b.querySelector("span").textContent = subFor(k, !cur, b.dataset.sub);
+      if (k === "sound") soundControls();
+      if (k === "voice") voiceControls();
       FX.SFX.tap();
     }),
   );
@@ -1861,6 +1958,7 @@ document.addEventListener("click", async (e) => {
     return;
   }
   const act = el.dataset.act;
+  if (await JOURNEY.handleAction(act, el)) return;
   if (await RUN.onAct(act, el)) return;
   if (RUN.onCardioAct(act, el)) return;
   if (RUN.onMobilityAct(act, el)) return;
@@ -1907,7 +2005,7 @@ addEventListener("popstate", () => {
   if (RUN.backPressed()) guardBack();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape" && sheetOpen()) closeSheet();
+  if (!e.defaultPrevented && e.key === "Escape" && sheetOpen()) closeSheet();
 });
 document.addEventListener("gym-sync", () => {
   const el = $("#syncStatus");
@@ -1933,6 +2031,7 @@ document.addEventListener("visibilitychange", async () => {
     const merged = await S.pull(() => db);
     if (merged !== db) {
       db = merged;
+      applyPrefs();
       if (!editing && !sheetOpen()) render();
     }
     syncPics();
@@ -1943,6 +2042,7 @@ document.addEventListener("visibilitychange", async () => {
 
 async function boot() {
   applyPrefs();
+  void FX.initVoice();
   RUN.onVisibility(true);
   RUN.recoverStale();
   render();

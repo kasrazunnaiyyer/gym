@@ -110,6 +110,17 @@ export async function getMedia() {
   return Array.isArray(r.data) ? r.data : [];
 }
 
+// One private file of the 3D body (its details, or one model), or null when there is none.
+export async function getBody(key) {
+  const r = await call(`/rest/v1/app_media?app=eq.${APP}-body&key=eq.${encodeURIComponent(key)}&select=mime,data`, { token: await token(), ms: 90000 });
+  if (!r.ok) throw new Error(errText(r));
+  if (!Array.isArray(r.data) || !r.data.length) return null;
+  const bin = atob(r.data[0].data);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: r.data[0].mime });
+}
+
 // Writes the document only if nobody wrote since `seen` (the updated_at read before the merge).
 // Returns the new updated_at, or null when another device wrote in between.
 export async function putDoc(doc, seen, device) {

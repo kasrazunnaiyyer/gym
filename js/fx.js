@@ -1,186 +1,40 @@
-// Sound, particles, slams, haptics, voice and screen wake: the Cindy effects, tuned for the gym.
-// Rewards vary so they stay worth noticing: each set gets one of several small sounds, a PR gets a
-// burst in the current tier's style, and the big moments (session done, level, badge) get the full show.
-
+// Sound, haptics, voice and small celebrations for the training flow.
+import { createSoundPlayer, DEFAULT_SOUND_VOLUME, soundVolume } from "./sound.js";
+import { createCoachVoice } from "./coach-voice.js";
+export { soundVolume } from "./sound.js";
 const $ = (s) => document.querySelector(s);
-export const prefs = { sound: true, haptics: true, voice: true };
+export const prefs = { sound: true, soundVolume: DEFAULT_SOUND_VOLUME, haptics: true, voice: true, voiceVolume: 85 };
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-// ---------- Audio (Web Audio, synthesized: no files to load) ----------
-const A = {};
-function audio() {
-  if (!A.ctx) {
-    const C = window.AudioContext || window.webkitAudioContext;
-    if (!C) return null;
-    A.ctx = new C();
-    const comp = A.ctx.createDynamicsCompressor();
-    comp.threshold.value = -16;
-    comp.ratio.value = 4;
-    comp.connect(A.ctx.destination);
-    A.out = A.ctx.createGain();
-    A.out.gain.value = 0.9;
-    A.out.connect(comp);
-    A.noise = A.ctx.createBuffer(1, A.ctx.sampleRate, A.ctx.sampleRate);
-    const ch = A.noise.getChannelData(0);
-    for (let i = 0; i < ch.length; i++) ch[i] = Math.random() * 2 - 1;
-  }
-  // Safari also stops the clock as "interrupted" (a call, Siri): resume from anything but running.
-  if (A.ctx.state !== "running") {
-    try {
-      const p = A.ctx.resume();
-      if (p && p.catch) p.catch(() => {});
-    } catch {}
-  }
-  return A.ctx;
+const player = createSoundPlayer(() => prefs);
+const coach = createCoachVoice(() => prefs);
+export const initVoice = () => coach.init();
+export const voiceStatus = () => coach.status();
+export const stopVoice = () => coach.stop();
+export const SFX = player.sfx;
+export function setPreferences(next) {
+  Object.assign(prefs, next);
+  prefs.soundVolume = soundVolume(prefs.soundVolume);
+  player.sync();
+  coach.sync();
 }
-// Sounds go out only on a running clock, or inside a touch (which starts it). Otherwise they would
-// queue up and all play at once on the next touch.
-function live() {
-  const c = audio();
-  if (!c) return null;
-  const ua = navigator.userActivation;
-  return c.state === "running" || !ua || ua.isActive ? c : null;
-}
+export const previewSound = (name) => player.play(name, true);
 export function unlockAudio() {
-  const c = audio();
-  if (c && (!A.unlocked || c.state !== "running")) {
-    A.unlocked = true;
-    // A silent blip so iOS lets later sounds play without a touch.
-    const o = c.createOscillator();
-    const g = c.createGain();
-    g.gain.value = 0.0001;
-    o.connect(g).connect(c.destination);
-    o.start();
-    o.stop(c.currentTime + 0.02);
-  }
-  // iOS speaks only after one utterance was started inside a touch.
-  if (!A.spoke && "speechSynthesis" in window) {
-    A.spoke = true;
-    try {
-      const u = new SpeechSynthesisUtterance(" ");
-      u.volume = 0;
-      speechSynthesis.speak(u);
-    } catch {}
-  }
-}
-function env(g, t, a, d, peak) {
-  g.gain.setValueAtTime(0.0001, t);
-  g.gain.exponentialRampToValueAtTime(peak, t + a);
-  g.gain.exponentialRampToValueAtTime(0.0001, t + a + d);
-}
-function tone({ freq = 440, type = "sine", t = 0, a = 0.004, d = 0.15, vol = 0.3, slideTo, lowpass }) {
-  if (!prefs.sound) return;
-  const c = live();
-  if (!c) return;
-  const now = c.currentTime + t;
-  const o = c.createOscillator();
-  o.type = type;
-  o.frequency.setValueAtTime(freq, now);
-  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, now + a + d);
-  const g = c.createGain();
-  env(g, now, a, d, vol);
-  let node = o;
-  if (lowpass) {
-    const f = c.createBiquadFilter();
-    f.type = "lowpass";
-    f.frequency.value = lowpass;
-    o.connect(f);
-    node = f;
-  }
-  node.connect(g);
-  g.connect(A.out);
-  o.start(now);
-  o.stop(now + a + d + 0.05);
-}
-function noise({ t = 0, d = 0.2, vol = 0.4, freq = 1200, type = "lowpass", q = 0.7 }) {
-  if (!prefs.sound) return;
-  const c = live();
-  if (!c) return;
-  const now = c.currentTime + t;
-  const src = c.createBufferSource();
-  src.buffer = A.noise;
-  const f = c.createBiquadFilter();
-  f.type = type;
-  f.frequency.value = freq;
-  f.Q.value = q;
-  const g = c.createGain();
-  env(g, now, 0.002, d, vol);
-  src.connect(f);
-  f.connect(g);
-  g.connect(A.out);
-  src.start(now);
-  src.stop(now + d + 0.05);
+  player.unlock();
+  coach.unlock();
 }
 
-// The set-done sounds rotate so the hundredth set does not sound like the first.
-const SET_SOUNDS = [
-  () => { tone({ freq: 170, slideTo: 40, d: 0.3, vol: 0.8 }); noise({ d: 0.12, vol: 0.35, freq: 1600 }); tone({ freq: 880, type: "triangle", t: 0.04, d: 0.16, vol: 0.12 }); },
-  () => { tone({ freq: 140, slideTo: 36, d: 0.34, vol: 0.85 }); noise({ d: 0.05, vol: 0.25, freq: 7000, type: "highpass" }); tone({ freq: 660, type: "triangle", t: 0.03, d: 0.1, vol: 0.1 }); tone({ freq: 990, type: "triangle", t: 0.09, d: 0.14, vol: 0.09 }); },
-  () => { tone({ freq: 190, slideTo: 48, d: 0.28, vol: 0.75 }); noise({ d: 0.18, vol: 0.28, freq: 900 }); tone({ freq: 1046.5, type: "sine", t: 0.05, d: 0.3, vol: 0.08 }); },
-  () => { tone({ freq: 120, slideTo: 32, d: 0.36, vol: 0.9 }); noise({ d: 0.1, vol: 0.3, freq: 2600, type: "bandpass", q: 2 }); [784, 1175].forEach((f, i) => tone({ freq: f, type: "triangle", t: 0.04 + i * 0.06, d: 0.12, vol: 0.08 })); },
-];
-let setSoundIdx = 0;
-
-export const SFX = {
-  tap() {
-    tone({ freq: 220, slideTo: 130, d: 0.14, vol: 0.3 });
-    noise({ d: 0.03, vol: 0.05, freq: 450 });
-  },
-  set(n = 0) {
-    SET_SOUNDS[(setSoundIdx++ + n) % SET_SOUNDS.length]();
-  },
-  lastSet() {
-    tone({ freq: 160, slideTo: 36, d: 0.4, vol: 0.95 });
-    noise({ d: 0.22, vol: 0.45, freq: 1600 });
-    [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone({ freq: f, type: "square", t: 0.06 + i * 0.05, d: 0.12, vol: 0.06, lowpass: 5000 }));
-  },
-  pr(shift = 1) {
-    [523.25, 659.25, 783.99, 1046.5, 1318.5].forEach((f, i) => tone({ freq: f * shift, type: "square", t: 0.05 + i * 0.05, d: 0.12, vol: 0.075, lowpass: 5000 }));
-    tone({ freq: 2093 * shift, type: "triangle", t: 0.32, d: 0.55, vol: 0.07 });
-    noise({ t: 0.3, d: 0.5, vol: 0.08, freq: 9000, type: "highpass" });
-  },
-  fanfare() {
-    [[523.25, 659.25, 783.99], [587.33, 739.99, 880], [659.25, 830.61, 987.77, 1318.5]].forEach((chord, i) =>
-      chord.forEach((f) => tone({ freq: f, type: "sawtooth", t: 0.05 + i * 0.15, d: i === 2 ? 1 : 0.13, vol: 0.065, lowpass: 3600 })),
-    );
-    noise({ t: 0.35, d: 0.8, vol: 0.12, freq: 9000, type: "highpass" });
-    tone({ freq: 55, t: 0.35, a: 0.02, d: 1, vol: 0.5 });
-  },
-  levelUp() {
-    [392, 523.25, 659.25, 783.99, 1046.5, 1318.5, 1568].forEach((f, i) => tone({ freq: f, type: "triangle", t: i * 0.07, d: 0.25, vol: 0.09 }));
-    tone({ freq: 2093, type: "sine", t: 0.5, d: 1.2, vol: 0.08 });
-    tone({ freq: 65, t: 0.45, d: 1.1, vol: 0.6 });
-  },
-  badge() {
-    tone({ freq: 880, d: 1, vol: 0.18 });
-    tone({ freq: 1318.5, t: 0.12, d: 1.1, vol: 0.13 });
-    tone({ freq: 1760, t: 0.24, d: 1.2, vol: 0.09 });
-  },
-  go() {
-    [660, 990, 1320].forEach((f, i) => tone({ freq: f, type: i < 2 ? "sawtooth" : "triangle", d: 0.6, vol: 0.12, lowpass: 3200 }));
-    tone({ freq: 140, slideTo: 40, d: 0.4, vol: 0.7 });
-    noise({ d: 0.35, vol: 0.2, freq: 3000 });
-  },
-  count() {
-    tone({ freq: 880, type: "triangle", d: 0.12, vol: 0.22 });
-  },
-  restDone() {
-    tone({ freq: 660, type: "triangle", d: 0.14, vol: 0.25 });
-    tone({ freq: 990, type: "triangle", t: 0.16, d: 0.22, vol: 0.25 });
-  },
-  hard() {
-    [220, 277.18, 329.63, 440].forEach((f) => tone({ freq: f, type: "sawtooth", a: 0.03, d: 1, vol: 0.1, lowpass: 2400 }));
-    tone({ freq: 55, a: 0.02, d: 0.9, vol: 0.6 });
-    noise({ d: 0.5, vol: 0.2, freq: 900 });
-  },
-  easy() {
-    tone({ freq: 523.25, d: 0.6, vol: 0.16 });
-    tone({ freq: 783.99, t: 0.1, d: 0.7, vol: 0.12 });
-  },
-  undo() {
-    tone({ freq: 620, slideTo: 210, type: "triangle", d: 0.22, vol: 0.16 });
-  },
-};
+let celebrationGeneration = 0;
+export function cancelCelebrations() {
+  celebrationGeneration++;
+  player.stop();
+  clearCelebrationPresentation();
+}
+function celebrateLater(callback, delay) {
+  const generation = celebrationGeneration;
+  setTimeout(() => {
+    if (generation === celebrationGeneration && document.visibilityState !== "hidden") callback();
+  }, delay);
+}
 
 // ---------- Haptics ----------
 export function buzz(pattern) {
@@ -193,15 +47,7 @@ export function buzz(pattern) {
 
 // ---------- Voice cues (intervals, mobility) ----------
 export function say(text) {
-  if (!prefs.voice || !("speechSynthesis" in window)) return;
-  try {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    u.rate = 1.02;
-    u.pitch = 1;
-    u.volume = 1;
-    speechSynthesis.speak(u);
-  } catch {}
+  return coach.say(text);
 }
 
 // ---------- Screen wake (keeps the phone on during a session) ----------
@@ -221,6 +67,7 @@ export async function keepAwake(on) {
 }
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible" && wantLock) keepAwake(true);
+  if (document.visibilityState === "hidden") cancelCelebrations();
 });
 
 // ---------- Particles ----------
@@ -270,7 +117,8 @@ function kick() {
 }
 
 export function burst(x, y, count = 40, big = false, style = palette.style) {
-  const n = reduced ? Math.round(count / 5) : count;
+  if (reduced || document.visibilityState === "hidden") return;
+  const n = count;
   for (let i = 0; i < n; i++) {
     const ang = Math.random() * Math.PI * 2;
     const sp = (big ? 480 : 300) + Math.random() * (big ? 1200 : 760);
@@ -309,9 +157,11 @@ export function burstFrom(el, count = 40, big = false) {
 
 // A rising shower from the bottom edge: the session-done finale.
 export function fountain(seconds = 1.6) {
-  if (reduced) return burst(innerWidth / 2, innerHeight * 0.6, 60, true);
+  if (reduced) return;
+  const generation = celebrationGeneration;
   const end = performance.now() + seconds * 1000;
   const tick = () => {
+    if (generation !== celebrationGeneration || document.visibilityState === "hidden") return;
     // Capped, so a 120 Hz screen does not double the load.
     for (let i = 0; i < Math.min(6, 380 - particles.length); i++) {
       particles.push({
@@ -429,18 +279,10 @@ export function flash(strength = 0.6) {
   if (el && el.animate) el.animate([{ opacity: strength }, { opacity: 0 }], { duration: reduced ? 200 : 520, easing: "ease-out" });
 }
 export function slam(title, sub = "") {
-  const el = $("#slam");
-  if (!el) return;
-  el.style.setProperty("--sc", palette.rgb);
-  el.querySelector("b").textContent = title;
-  el.querySelector("span").textContent = sub;
-  retrigger(el);
+  enqueueCelebration({ kind: "session", title, sub });
 }
-export function banner(text) {
-  const el = $("#banner");
-  if (!el) return;
-  el.textContent = text;
-  retrigger(el);
+export function banner(text, delay = 0) {
+  celebrateLater(() => enqueueCelebration({ kind: "badge", title: text, compact: true }), delay);
 }
 export function pulseGlow() {
   const el = $("#glow");
@@ -450,6 +292,117 @@ export function pulseGlow() {
 }
 
 // ---------- Composite moments ----------
+// One presentation at a time. The finish screen keeps the permanent achievements;
+// this queue is intentionally short so an earned moment never becomes a roadblock.
+const celebrationQueue = [];
+const presentationTimers = new Set();
+let activeCelebration = null;
+let celebrationReturnFocus = null;
+const MEDALS = {
+  pr: '<path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1-4.4-4.3 6.1-.9Z"/>',
+  level: '<path d="m6 13 6-6 6 6M6 19l6-6 6 6"/>',
+  session: '<path d="M8 3h8v7a4 4 0 0 1-8 0V3ZM8 5H4v3a4 4 0 0 0 4 4m8-7h4v3a4 4 0 0 1-4 4M12 14v5m-4 2h8"/>',
+  exercise: '<path d="m5 12 4 4L19 6"/>',
+};
+const KICKERS = { pr: "NEW RECORD", level: "LEVEL UP", session: "SESSION COMPLETE", exercise: "EXERCISE COMPLETE" };
+function presentationLater(callback, delay) {
+  const id = setTimeout(() => {
+    presentationTimers.delete(id);
+    callback();
+  }, delay);
+  presentationTimers.add(id);
+}
+function hidePresentation() {
+  for (const selector of ["#slam", "#banner"]) {
+    const el = $(selector);
+    if (!el) continue;
+    const close = el.querySelector(".celebration-dismiss");
+    if (close) {
+      close.tabIndex = -1;
+      if (document.activeElement === close && celebrationReturnFocus?.isConnected) celebrationReturnFocus.focus();
+    }
+    el.classList.remove("go");
+    el.setAttribute("aria-hidden", "true");
+  }
+}
+function clearCelebrationPresentation() {
+  for (const timer of presentationTimers) clearTimeout(timer);
+  presentationTimers.clear();
+  celebrationQueue.length = 0;
+  activeCelebration = null;
+  hidePresentation();
+  celebrationReturnFocus = null;
+  particles.length = waves.length = 0;
+  if (ctx) ctx.clearRect(0, 0, innerWidth, innerHeight);
+}
+function enqueueCelebration(moment) {
+  if (document.visibilityState === "hidden") return;
+  if (activeCelebration?.compact && !moment.compact) {
+    // A personal record or level never waits behind a minor progress ribbon.
+    for (const timer of presentationTimers) clearTimeout(timer);
+    presentationTimers.clear();
+    hidePresentation();
+    activeCelebration = null;
+  }
+  if (activeCelebration) {
+    // Keep major achievements and at most two waiting ribbons. Any further badge
+    // is still visible in the permanent session summary.
+    if (moment.compact && celebrationQueue.filter((entry) => entry.compact).length >= 2) return;
+    if (celebrationQueue.length < 4) celebrationQueue.push(moment);
+    return;
+  }
+  presentCelebration(moment);
+}
+function presentCelebration(moment) {
+  const el = $(moment.compact ? "#banner" : "#slam");
+  if (!el || document.visibilityState === "hidden") return;
+  activeCelebration = moment;
+  const duration = moment.compact ? 1350 : moment.kind === "session" ? 1100 : moment.kind === "exercise" ? 1500 : 2100;
+  if (moment.compact) {
+    el.textContent = moment.title;
+  } else {
+    celebrationReturnFocus = document.activeElement;
+    const close = el.querySelector(".celebration-dismiss");
+    if (close) close.tabIndex = 0;
+    el.dataset.kind = moment.kind;
+    el.querySelector(".celebration-kicker").textContent = KICKERS[moment.kind] || KICKERS.session;
+    el.querySelector(".celebration-title").textContent = moment.title;
+    el.querySelector(".celebration-copy").textContent = moment.sub || "A little stronger. Keep going.";
+    const hint = el.querySelector(".celebration-hint");
+    if (hint) hint.textContent = moment.kind === "exercise" ? "Tap to dismiss" : "Tap anywhere to continue";
+    el.querySelector(".celebration-medal").innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${MEDALS[moment.kind] || MEDALS.session}</svg>`;
+  }
+  el.style.setProperty("--celebration-duration", `${duration}ms`);
+  el.setAttribute("aria-hidden", "false");
+  retrigger(el);
+  if (moment.sound) SFX[moment.sound]();
+  if (moment.haptic) buzz(moment.haptic);
+  if (!moment.compact) {
+    const major = moment.kind === "pr" || moment.kind === "level";
+    burst(innerWidth / 2, innerHeight * .42, major ? 54 : 26, major);
+  }
+  presentationLater(() => {
+    hidePresentation();
+    // Keep the slot reserved during the small gap so new moments cannot overlap.
+    presentationLater(() => {
+      activeCelebration = null;
+      const next = celebrationQueue.shift();
+      if (next) presentCelebration(next);
+    }, 100);
+  }, duration);
+}
+// Tapping the backdrop or the close button consumes the tap and ends this sequence.
+// Focus stays where it was; this brief status is deliberately not a modal dialog.
+document.addEventListener("click", (event) => {
+  if (event.target.closest?.("[data-celebration-dismiss]")) cancelCelebrations();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && activeCelebration) {
+    event.preventDefault();
+    cancelCelebrations();
+  }
+});
+
 const SET_WORDS = ["Clean", "Solid", "Strong", "Smooth", "Locked in", "Good set"];
 export function setDone(el, { last = false, n = 0 } = {}) {
   if (last) {
@@ -465,42 +418,40 @@ export function setDone(el, { last = false, n = 0 } = {}) {
   return SET_WORDS[(n + Math.floor(Math.random() * 3)) % SET_WORDS.length];
 }
 export function pr(el, text) {
-  SFX.pr(1 + Math.random() * 0.12);
-  buzz([30, 40, 30, 40, 60]);
-  flash(0.35);
-  burstFrom(el, 90, true);
-  slam("PR", text);
+  enqueueCelebration({ kind: "pr", title: "Personal best", sub: text, sound: "pr", haptic: [24, 45, 42] });
+}
+// A transient acknowledgement over the normal rest screen; never changes its clock.
+export function exerciseComplete(name, done, left) {
+  enqueueCelebration({ kind: "exercise", title: name, sub: `${done} done · ${left} to go` });
 }
 // The next weight earned: a chime and the line at the top, after a record's own burst if there was one.
 export function unlocked(text, delay = 0) {
-  setTimeout(() => {
-    SFX.badge();
-    buzz([30, 50, 30]);
-    banner(text);
-    burst(innerWidth / 2, innerHeight * 0.16, 40, false);
+  celebrateLater(() => {
+    enqueueCelebration({ kind: "badge", title: text, compact: true, sound: "badge", haptic: [20, 45, 25] });
   }, delay);
 }
 export function sessionDone(title, sub) {
-  SFX.fanfare();
-  buzz([40, 60, 40, 60, 120]);
-  flash(0.7);
-  slam(title, sub);
-  setTimeout(() => fountain(1.8), 250);
+  enqueueCelebration({ kind: "session", title, sub, sound: "fanfare", haptic: [30, 50, 50] });
 }
 export function levelUp(level, tierName) {
-  setTimeout(() => {
-    SFX.levelUp();
-    buzz([20, 30, 20, 30, 20, 30, 120]);
-    flash(0.5);
-    burst(innerWidth / 2, innerHeight * 0.42, 120, true);
-    slam(`Level ${level}`, tierName || "");
+  celebrateLater(() => {
+    enqueueCelebration({ kind: "level", title: `Level ${level}`, sub: tierName || "Your consistency is adding up.", sound: "levelUp", haptic: [20, 35, 20, 35, 50] });
   }, 1500);
 }
 export function badge(name, delay = 0) {
-  setTimeout(() => {
-    SFX.badge();
-    buzz([30, 50, 30]);
-    banner(name);
-    burst(innerWidth / 2, innerHeight * 0.22, 50, false);
+  celebrateLater(() => {
+    enqueueCelebration({ kind: "badge", title: `Badge earned · ${name}`, compact: true, sound: "badge", haptic: [20, 45, 25] });
   }, delay);
+}
+
+// Preview only: no XP, records, settings, or rewards are changed.
+export function previewCelebration(kind) {
+  const previews = {
+    pr: { kind: "pr", title: "Personal best", sub: "DB shoulder press · 10 reps at 17.5 kg", sound: "pr", haptic: [24, 45, 42] },
+    level: { kind: "level", title: "Level 8", sub: "Iron · built one session at a time", sound: "levelUp", haptic: [20, 35, 20, 35, 50] },
+    session: { kind: "session", title: "In the books", sub: "Upper A · another session banked", sound: "fanfare", haptic: [30, 50, 50] },
+  };
+  if (!previews[kind]) return;
+  cancelCelebrations();
+  enqueueCelebration(previews[kind]);
 }

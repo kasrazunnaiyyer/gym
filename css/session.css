@@ -1,0 +1,193 @@
+/* The current dose and next action lead; supporting context stays quiet. */
+.session .setcard { padding: 0; }
+.session .sbar {
+  gap: 8px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 10px;
+}
+.session .sbar > .row { min-height: 44px; gap: 8px; }
+.session-heading { flex: 1; min-width: 0; text-align: center; }
+.session-name { color: var(--ink); font-size: .88rem; line-height: 1.3; font-weight: 650; }
+.session-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px 9px; margin-top: 4px; color: var(--muted); font-size: .67rem; line-height: 1.3; }
+.session .session-summary .clock { font-size: inherit; font-weight: 500; }
+.session-summary > span + span::before { content: '·'; margin-right: 9px; }
+.session .sbar .icon-btn { width: 44px; height: 44px; border: 0; background: transparent; color: var(--muted); }
+.session .segs > span { height: 4px; background: var(--line); }
+.session .segs > span i { background: var(--accent, var(--gold)); }
+.session .segs > span.current { outline: none; }
+.session .step { gap: 10px; }
+.session .stepwrap { gap: 12px; }
+.session[data-session-step="warm"], .session[data-session-step="warm-intro"] { gap: 16px; }
+.warm-heading { display: flex; align-items: center; justify-content: center; gap: 12px; text-align: left; }
+.warm-heading > img, .warm-heading > .thumb-ph { width: 60px; height: 60px; object-fit: contain; border: 1px solid var(--line); border-radius: 14px; background: var(--card); flex-shrink: 0; }
+.warm-heading h1 { margin: 3px 0 0; font-family: var(--body); font-size: clamp(1.45rem, 6vw, 1.9rem); font-weight: 750; letter-spacing: -.035em; line-height: 1.12; }
+.warm-heading p { margin: 4px 0 0; color: var(--muted); font-size: .85rem; }
+.session .warm-timer { width: min(62vw, 260px, 31svh); margin: 2px auto; }
+.session .warm-timer circle { stroke-width: 6; }
+.session .warm-timer .inner { gap: 8px; }
+.session .warm-timer .inner b { font-size: clamp(3rem, 14vw, 4rem); }
+.session .warm-timer .inner span { font-size: .66rem; letter-spacing: .07em; }
+.warm-cue { margin: 0; color: var(--muted); font-size: .86rem; line-height: 1.4; text-align: center; }
+.warm-next { margin: 0; color: var(--muted); font-size: .8rem; text-align: center; }
+.warm-next b { color: var(--ink); font-weight: 650; }
+.warm-actions { display: flex; align-items: center; justify-content: center; gap: 4px; }
+.warm-actions .btn { min-height: 44px; flex: 1; padding: 8px 6px; font-size: .8rem; }
+.warm-move-media { display: grid; justify-items: center; gap: 10px; }
+.session .warm-move-media .step-pic img, .session .warm-move-media .step-pic .thumb-ph { display: block; width: min(44vw, 180px, 24svh); border-radius: 16px; box-shadow: none; object-fit: contain; background: var(--card); }
+.session .warm-move-media .target { font-family: var(--body); font-size: clamp(1.45rem, 6vw, 1.9rem); font-weight: 750; letter-spacing: -.025em; text-transform: none; color: var(--amber, var(--gold)); }
+.session .setcard .ex-media { height: 110px; aspect-ratio: auto; background: var(--card2); }
+.session .setcard .ex-media img { object-fit: contain; object-position: center 44%; }
+.session .setcard .ex-media::after { display: none; }
+.session .setcard .ex-body { margin-top: 0; padding: 18px 20px; gap: 12px; }
+.session-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.session .session-card-top .icon-btn, .session .warm-set-heading .icon-btn { width: 40px; height: 40px; border: 0; background: transparent; color: var(--muted); }
+.session-card-top .session-set-label { flex: 1; }
+.session-exercise { display: flex; align-items: center; gap: 12px; }
+.session-exercise > img, .session-exercise > .thumb-ph { width: 56px; height: 56px; flex: none; object-fit: contain; border-radius: 12px; background: var(--card2); }
+.session .session-exercise .ex-name { font-size: clamp(1.1rem, 4.9vw, 1.4rem); line-height: 1.2; margin: 0; letter-spacing: -.025em; }
+.session-dose { display: flex; align-items: center; justify-content: center; gap: 24px; padding: 20px 0 12px; text-align: center; }
+.session-dose > div { display: grid; justify-items: center; gap: 7px; min-width: 0; }
+.session-dose b { color: var(--ink); font-family: var(--body); font-size: clamp(2.6rem, 12.5vw, 4rem); line-height: 1; font-weight: 750; letter-spacing: -.055em; font-variant-numeric: tabular-nums; }
+.session-dose > div > span { color: var(--muted); font-size: .8rem; line-height: 1.25; }
+.session-dose .dose-times { color: var(--muted); font-size: 1.35rem; font-weight: 400; margin-top: -22px; }
+.session-dose-text { padding: 24px 0; text-align: center; color: var(--ink); font-size: clamp(1.8rem, 8vw, 2.6rem); font-weight: 750; letter-spacing: -.035em; }
+.session-effort { margin: 0 0 8px; text-align: center; color: var(--muted); font-size: .8rem; }
+.session-details-body { display: grid; gap: 10px; padding: 4px 0 10px; }
+.session .session-detail .nrow.today b { font-size: .92rem; }
+.session .elapsed-set { display: flex; justify-content: center; align-items: baseline; gap: 8px; color: var(--muted); font-size: .76rem; padding: 0 0 14px; }
+.session .elapsed-set b { font-size: 1.25rem; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--ink); }
+.session .live-step.rep-set { padding: 14px 10px 0; gap: 14px; }
+.session .live-step.rep-set .ex-name { font-size: clamp(1.2rem, 5.5vw, 1.55rem); line-height: 1.2; }
+.session .ex-media .ex-tag { background: var(--card); color: var(--muted); border: 1px solid var(--line); font-size: .6rem; letter-spacing: .08em; padding: 6px 8px; }
+.session .ex-media .icon-btn { background: var(--card); border: 1px solid var(--line); }
+.session .ex-name { font-family: var(--body); font-size: clamp(1.45rem, 6.4vw, 1.9rem); font-weight: 700; letter-spacing: -.04em; line-height: 1.1; text-transform: none; }
+.session .ex-meta { gap: 6px; flex-wrap: wrap; }
+.session .ex-meta span { font-size: .7rem; padding: 4px 7px; }
+.session-set-label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: .75rem; font-weight: 500; }
+.session-set-label.center { justify-content: center; }
+.set-kind { display: inline-flex; align-items: center; width: fit-content; font-size: .72rem; font-weight: 700; line-height: 1.3; border-radius: 6px; padding: 5px 8px; }
+.set-kind.work { color: var(--muted); background: transparent; padding: 0; font-weight: 500; }
+.set-kind.warm { color: var(--amber, var(--gold)); background: var(--amber-soft, var(--card2)); }
+.session .warm-set { border-color: var(--amber, var(--gold)); }
+.session .warm-set .bignum { font-family: var(--body); font-size: clamp(2.35rem, 11vw, 3.2rem); font-weight: 750; line-height: 1.15; letter-spacing: -.045em; margin: 3px 0; }
+.session .warm-set .bignum small { font-size: .95rem; letter-spacing: 0; }
+.warm-instruction { margin: 0; text-align: center; font-size: .78rem; color: var(--muted); line-height: 1.4; }
+.working-preview { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px; padding: 12px 0 0; border-top: 1px solid var(--line); background: transparent; }
+.working-preview span { color: var(--muted); font-size: .73rem; }
+.working-preview b { color: var(--muted); font-size: .8rem; font-weight: 500; font-variant-numeric: tabular-nums; }
+.exercise-complete { display: flex; align-items: center; justify-content: center; gap: 7px; border-radius: 10px; padding: 10px 12px; color: var(--accent, var(--gold)); background: var(--accent-soft, var(--card2)); font-size: .76rem; line-height: 1.35; }
+.exercise-complete svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.3; flex-shrink: 0; }
+.session-detail { border-top: 1px solid var(--line); color: var(--muted); font-size: .78rem; }
+.session-detail summary { cursor: pointer; padding: 12px 0; min-height: 44px; font-weight: 500; }
+.session-detail[open] { padding-bottom: 8px; }
+.session-detail p { margin: 0; line-height: 1.45; }
+.session-detail .nums { margin: 4px 0 8px; }
+.session .nums { background: var(--card2); padding: 5px 10px; border-color: var(--line); }
+.session .nrow { gap: 7px; padding: 4px 0; }
+.session .nrow b { font-size: .92rem; }
+.session .nrow span { letter-spacing: .08em; }
+.session .setcard.ready .nrow.today b { color: var(--ink); font-family: var(--body); font-size: 1.5rem; font-weight: 750; letter-spacing: -.03em; }
+.session .nrow.today span { color: var(--accent, var(--gold)); }
+.session .start { min-height: 58px; font-family: var(--body); font-size: 1.05rem; font-weight: 750; letter-spacing: -.015em; text-transform: none; }
+.session .then { margin: 0; color: var(--muted); font-size: .78rem; }
+.session .live-step .bigring { width: min(64vw, 264px); margin: 6px auto; }
+.session .bigring svg, .session .bigring.warn svg { filter: none; }
+.session .bigring .track { stroke: var(--line); }
+.session .bigring .prog { stroke: var(--accent, var(--gold)); }
+.session .bigring.gold .prog, .session .bigring.warn .prog { stroke: var(--amber, var(--gold)); }
+.session .bigring .inner b { font-family: var(--body); font-weight: 750; letter-spacing: -.065em; }
+.session .bigring .inner span { color: var(--muted); }
+.session .live-step .bigring .inner span { color: var(--ink); font-weight: 650; }
+.session .cue { color: var(--muted); font-size: .88rem; }
+.session .logcard { padding: 18px 16px; gap: 12px; }
+.session .logname { margin-top: 0; font-size: 1.05rem; font-weight: 600; line-height: 1.3; }
+.session .logq { margin: 0; color: var(--muted); font-family: var(--body); font-weight: 500; font-size: .85rem; letter-spacing: 0; text-transform: none; }
+.session .log-rest { text-align: center; color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; }
+.session .dial { background: var(--card2); border-color: var(--line); }
+.session .dial-btn { min-width: 64px; min-height: 60px; background: transparent; border: 0; color: var(--muted); }
+.session .dial-val input { font-family: var(--body); font-weight: 750; font-size: 2.6rem; letter-spacing: -.04em; }
+.session .rirq > span { color: var(--muted); font-size: .76rem; }
+.session .rirq .seg { background: transparent; border: 0; }
+.session .rirq .seg button { min-height: 44px; font-size: .9rem; }
+.session .rest-step .bigring { width: min(54vw, 224px); margin: 0 auto; }
+.session .rest-step .bigring .inner b { font-size: clamp(3rem, 14vw, 4rem); }
+.next-exercise { display: grid; gap: 10px; padding: 14px; }
+.next-exercise-head { display: flex; gap: 10px; align-items: center; }
+.next-exercise-head > img, .next-exercise-head > .thumb-ph { width: 48px; height: 48px; object-fit: cover; border-radius: 10px; flex-shrink: 0; }
+.next-exercise-head > div:not(.ex-how) { flex: 1; min-width: 0; }
+.next-exercise-head h2 { margin: 3px 0 0; font-family: var(--body); font-size: 1.04rem; line-height: 1.2; font-weight: 700; letter-spacing: -.02em; }
+.next-exercise-head .eyebrow { font-size: .62rem; letter-spacing: .09em; }
+.next-exercise-head .ex-how { flex-shrink: 0; }
+.next-exercise-head .icon-btn { width: 40px; height: 44px; background: transparent; border: 0; color: var(--muted); }
+.next-dose { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.next-dose > b { font-size: 1.15rem; font-weight: 750; letter-spacing: -.025em; font-variant-numeric: tabular-nums; }
+.next-exercise .warm-instruction { text-align: left; }
+.next-exercise .working-preview { padding: 9px 10px; }
+.session .runcard { background: transparent; border: 0; padding: 2px 4px; font-size: .72rem; }
+.session .runcard .setdots { gap: 4px; }
+.session .runcard .setdots i { box-shadow: none; }
+.session .runcard .xp { color: var(--accent, var(--gold)); }
+.session .start.ready { animation: none; outline: 2px solid var(--accent, var(--gold)); outline-offset: 3px; }
+/* A large labelled stage makes a light practice set impossible to mistake for work. */
+.session .setcard.warm-set { border: 1px solid var(--line); border-top: 3px solid var(--accent); background: var(--card); overflow: hidden; }
+.warm-set-heading { display: flex; gap: 8px; align-items: center; justify-content: space-between; padding: 18px 20px 0; text-align: left; }
+.warm-set-heading > div:first-child { flex: 1; min-width: 0; }
+.warm-set-heading h1 { color: var(--accent); margin: 6px 0 0; font-family: var(--body); font-size: clamp(1.35rem, 6vw, 1.65rem); font-weight: 700; line-height: 1.1; letter-spacing: -.03em; text-transform: none; }
+.session .setcard.warm-set .ex-media { height: 84px; }
+.session .setcard.warm-set .ex-body { padding-top: 12px; }
+.session .setcard.warm-set .ex-name { font-size: clamp(1.15rem, 5vw, 1.4rem); line-height: 1.2; }
+.session .warm-set .bignum { color: var(--ink); margin: 2px 0; font-size: clamp(2.3rem, 11vw, 3rem); }
+/* Unilateral sets explicitly say which side is current, next, or already done. */
+.side-guide { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; width: 100%; list-style: none; padding: 0; margin: 0; }
+.side-guide li { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 40px; padding: 4px 0; color: var(--muted); text-align: left; }
+.side-guide li > span { display: grid; place-items: center; flex: 0 0 22px; width: 22px; height: 22px; border: 1px solid var(--line); border-radius: 50%; color: var(--muted); background: var(--card); font-size: .68rem; font-weight: 750; font-variant-numeric: tabular-nums; }
+.side-guide li > b { display: block; min-width: 0; font-size: .79rem; line-height: 1.2; font-weight: 700; }
+.side-guide li > b::after { content: none; }
+.side-guide li.current { color: var(--ink); }
+.side-guide li.current > span { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.side-guide li.current > b::after { content: none; }
+.side-guide li.done > span { border-color: var(--muted); font-size: 0; }
+.side-guide li.done > span::after { content: "✓"; color: var(--ink); font-size: .76rem; }
+.side-guide li.done > b::after { content: none; }
+.side-title { margin: 2px 0; text-align: center; }
+.side-title h2, h2.side-title { margin: 0; font-family: var(--body); font-size: clamp(1.8rem, 8vw, 2.4rem); font-weight: 760; line-height: 1.1; letter-spacing: -.045em; color: var(--ink); text-transform: none; }
+.side-note { margin: 0; color: var(--muted); font-size: .78rem; line-height: 1.4; text-align: center; }
+.session .live-step.has-sides { gap: 9px; }
+.session .live-step.has-sides .bigring { width: min(52vw, 200px, 23svh); margin: 2px auto; }
+.session .live-step.has-sides .bigring .inner b { font-size: clamp(3rem, 14vw, 4rem); }
+.session .live-step.has-sides .bigring .inner span { font-size: .85rem; }
+.session .live-step.has-sides .ex-name { font-size: clamp(1.2rem, 5.5vw, 1.65rem); }
+.session .live-step.has-sides .cue { margin: 2px 0; font-size: .8rem; }
+.side-guide li.done > span::after { content: none; }
+.side-guide li.done > span svg { width: 14px; height: 14px; fill: none; stroke: var(--ink); stroke-width: 2; }
+@media (max-width: 380px) {
+  .next-dose { align-items: flex-start; }
+  .next-dose .set-kind { max-width: 56%; }
+  .next-dose > b { font-size: 1.03rem; }
+  .warm-set-heading { padding: 13px; gap: 3px 10px; }
+  .side-guide { gap: 6px; }
+  .side-guide li { gap: 6px; padding: 8px; }
+  .side-guide li > b { font-size: .74rem; }
+}
+@media (max-height: 780px) {
+  .session .sbar { gap: 5px; }
+  .session .setcard .ex-media { height: 80px; }
+  .session .setcard .ex-body { gap: 8px; padding: 14px 16px; }
+  .session .setcard .ex-name { font-size: 1.45rem; }
+  .session .stepwrap { gap: 10px; }
+  .session .warm-timer { width: min(58vw, 220px, 28svh); }
+  .session .warm-step { gap: 10px; }
+  .warm-heading > img, .warm-heading > .thumb-ph { width: 52px; height: 52px; }
+  .session .live-step .bigring { width: min(59vw, 220px); }
+  .session .rest-step .bigring { width: min(48vw, 190px); }
+  .session .logcard { gap: 9px; }
+  .warm-set-heading { padding-top: 12px; padding-bottom: 12px; }
+  .session .setcard.warm-set .ex-media { height: 58px; }
+  .session .setcard.warm-set .ex-body { padding-top: 9px; }
+  .session .warm-set .bignum { font-size: 2.4rem; }
+  .side-guide li { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
+  .session-dose { padding: 15px 0 8px; gap: 18px; }
+  .session-dose b { font-size: clamp(2.5rem, 11.5vw, 3.5rem); }
+}
+

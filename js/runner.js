@@ -142,6 +142,29 @@ const restOn = (rec) => !!rec.ui.restUntil && rec.ui.restUntil > Date.now() - 15
 const exName = (id) => exInfo(id).short || exInfo(id).name;
 const warmKey = (bi, ii, k) => `${bi}-${ii}-${k}`;
 
+function exerciseProgress(rec) {
+  const exercises = rec.plan.blocks.flatMap((b, bi) => b.items.flatMap((_, ii) => {
+    const sets = rec.sets.filter((s) => s.b === bi && s.i === ii);
+    if (!sets.length || (b.optional && (rec.ui.opt || {})[bi] !== "do" && !sets.some((s) => s.done))) return [];
+    return [{ done: sets.every((s) => s.done) }];
+  }));
+  const done = exercises.filter((x) => x.done).length;
+  return { exercises, done, left: exercises.length - done };
+}
+
+function sideNames(id) {
+  if (id === "bulgarian_split_squat") return ["Left leg forward", "Right leg forward"];
+  if (["cable_lateral", "one_arm_db_row", "single_arm_cable_row"].includes(id)) return ["Left arm", "Right arm"];
+  return ["Left side", "Right side"];
+}
+
+function sideGuide(id, side = 0, done = false) {
+  if (!exInfo(id).perSide) return "";
+  return `<ol class="side-guide" aria-label="Side order">${sideNames(id).map((name, i) => `<li class="${done || i < side ? "done" : i === side ? "current" : ""}" aria-label="${name}, ${done || i < side ? "done" : i === side ? "now" : "next"}"${!done && i === side ? ' aria-current="step"' : ""}><span aria-hidden="true">${done || i < side ? SVG.check : i + 1}</span><b>${name}</b></li>`).join("")}</ol>`;
+}
+
+const sideSeconds = (v) => Math.max(0, (Date.now() - (v.sideAt || v.t0)) / 1000);
+
 function stepOf(rec, ignoreRest = false) {
   const p = rec.plan;
   const u = rec.ui;
@@ -166,7 +189,35 @@ function stepOf(rec, ignoreRest = false) {
 export function stepKey(rec) {
   if (!rec || !rec.ui || !rec.plan) return "";
   const s = stepOf(rec);
-  return [s.t, s.i, s.b, s.k, s.idx, s.t === "set" ? phaseOf(rec, s.idx) : ""].join(":");
+  return [s.t, s.i, s.b, s.k, s.idx, s.t === "set" ? `${phaseOf(rec, s.idx)}:${rec.ui.lv?.[s.idx]?.side || 0}` : s.t === "wset" ? rec.ui.warmSides?.[warmKey(s.b, s.i, s.k)] || 0 : ""].join(":");
+}
+
+function exerciseStarted(rec, bi, ii) {
+  return rec.sets.some((s) => s.b === bi && s.i === ii && s.done);
+}
+
+function completedExercise(rec, st) {
+  if (rec.ui.restWarm) return "";
+  const li = lastDoneSet(rec);
+  if (li < 0) return "";
+  const last = rec.sets[li];
+  // Older saved sessions may still carry the former full-screen checkpoint.
+  if (rec.ui.checkpointSeen === `${last.b}-${last.i}` || rec.ui.checkpoint?.idx === li) return "";
+  const next = st.idx === undefined ? null : rec.sets[st.idx];
+  if (next && last.b === next.b && last.i === next.i) return "";
+  if (rec.sets.some((s) => s.b === last.b && s.i === last.i && !s.done)) return "";
+  return exName(last.ex);
+}
+
+function completionNote(rec, st) {
+  const name = completedExercise(rec, st);
+  return name ? `<div class="exercise-complete">${SVG.check}<span><b>${esc(name)}</b> complete</span></div>` : "";
+}
+
+function workingPreview(rec, st) {
+  const s = rec.sets[st.idx];
+  const total = rec.sets.filter((x) => x.b === s.b && x.i === s.i && !x.done).length;
+  return `<div class="working-preview"><span>Then · ${plural(total, "working set")}</span><b>${esc(fmtSet(s.ex, s.w, s.r, uOf(s.ex)))}</b></div>`;
 }
 
 export function renderSession(rec) {
@@ -191,11 +242,13 @@ export function renderSession(rec) {
   else if (st.t === "wset") body = warmSetStep(rec, st);
   else if (st.t === "set") body = setStep(rec, st);
   else body = endStep(rec);
-  return `<section class="screen session">
+  const counted = rec.sets.filter((s) => s.done || !p.blocks[s.b].optional || (u.opt || {})[s.b] === "do");
+  const done = counted.filter((s) => s.done).length;
+  return `<section class="screen session" data-session-step="${st.t}">
     <div class="sbar">
       <div class="row between">
         <button class="icon-btn" data-act="session-menu" aria-label="Stop or finish">${SVG.close}</button>
-        <div class="grow" style="text-align:center"><div class="eyebrow">${esc(p.name)}</div><div class="clock" id="clock">${mmss((Date.now() - Date.parse(rec.start)) / 1000)}</div></div>
+        <div class="session-heading"><div class="session-name">${esc(p.name)}</div><div class="session-summary"><span class="clock" id="clock">${mmss((Date.now() - Date.parse(rec.start)) / 1000)}</span>${inWarm ? "" : `<span>${done} of ${counted.length} sets saved</span>`}</div></div>
         <button class="icon-btn" data-act="overview" aria-label="The whole session">${SVG.list}</button>
       </div>
       <button class="segs" data-act="overview" aria-label="The whole session">${segs.map((s) => `<span class="${s.cur ? "current" : ""}${s.opt ? " opt" : ""}"><i style="width:${Math.round(s.pct * 100)}%"></i></span>`).join("")}</button>
@@ -210,7 +263,7 @@ function warmIntro(rec) {
   return `<div class="card stepcard">
     <div class="eyebrow">First · warm-up</div>
     <h1 class="step-title gradient">Get warm</h1>
-    <p class="muted" style="margin:0">${plural(w.length, "move")}, about ${min} minutes. One at a time: do it, tap Done, the next one comes up.</p>
+    <p class="muted" style="margin:0">${plural(w.length, "move")} · about ${min} minutes</p>
     <div class="wlist">${w.map((x) => `<button class="wrow" data-act="guide" data-ex="${x.ex}">${thumb(x.ex)}<div><b>${esc(exName(x.ex))}</b><span>${esc(x.text)}</span></div><i>${SVG.info}</i></button>`).join("")}</div>
     ${w.some((x) => x.slot === "machine") ? `<button class="btn block" data-act="warm-swap" data-slot="machine">Another machine: stairs, treadmill, rower</button>` : ""}
     <button class="start" data-act="warm-start">Start warm-up</button>
@@ -227,21 +280,22 @@ function warmStep(rec, i) {
   const x = w[i];
   const E1 = exInfo(x.ex);
   const last = i === w.length - 1;
-  const dots = w.map((_, k) => `<i class="${k < i ? "done" : k === i ? "on" : ""}"></i>`).join("");
+  const firstExercise = last && rec.plan.blocks[firstOpenBlock(rec, 0)]?.items[0]?.ex;
+  const next = last ? (firstExercise ? exName(firstExercise) : "First exercise") : exName(w[i + 1].ex);
+  const cue = (x.cues || E1.cues || [])[0];
   let media;
   if (x.sec) {
     const left = warmLeft(rec, x);
-    media = `<div class="bigring gold"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="45"/><circle class="prog" id="bigProg" cx="50" cy="50" r="45" stroke-dasharray="282.7" stroke-dashoffset="${282.7 * Math.max(0, Math.min(1, left / x.sec))}"/></svg>
-      <div class="inner">${thumb(x.ex)}<b id="bigT" style="font-size:clamp(2.4rem,12vw,3.4rem)">${left > 0 ? mmss(Math.ceil(left)) : "Done"}</b><span>${esc(x.text)}</span></div></div>`;
-  } else media = `<div class="step-pic">${thumb(x.ex)}</div><div class="target">${esc(x.text)}</div>`;
-  return `<div class="stepwrap">
-    <div class="dots">${dots}</div>
-    <div class="eyebrow center">Warm-up · ${i + 1} of ${w.length}</div>
-    <h1 class="phase-label easy" style="margin:0">${esc(exName(x.ex))}</h1>
+    media = `<div class="bigring gold warm-timer"><svg viewBox="0 0 100 100" aria-hidden="true"><circle class="track" cx="50" cy="50" r="45"/><circle class="prog" id="bigProg" cx="50" cy="50" r="45" stroke-dasharray="282.7" stroke-dashoffset="${282.7 * Math.max(0, Math.min(1, left / x.sec))}"/></svg>
+      <div class="inner"><b id="bigT">${left > 0 ? mmss(Math.ceil(left)) : "Done"}</b><span>Time remaining</span></div></div>`;
+  } else media = `<div class="warm-move-media"><div class="step-pic">${thumb(x.ex)}</div><div class="target">${esc(x.text)}</div></div>`;
+  return `<div class="stepwrap warm-step">
+    <div class="warm-heading">${x.sec ? thumb(x.ex) : ""}<div><div class="eyebrow">Warm-up · ${i + 1} of ${w.length}</div><h1>${esc(exName(x.ex))}</h1>${x.sec ? `<p>${esc(x.text)}</p>` : ""}</div></div>
     ${media}
-    ${(x.cues || E1.cues || []).length ? `<ul class="cues">${(x.cues || E1.cues).slice(0, 2).map((c) => `<li>${esc(c)}</li>`).join("")}</ul>` : ""}
-    <button class="start${x.sec && warmLeft(rec, x) <= 0 ? " ready" : ""}" id="warmNext" data-act="warm-next">${last ? "Done, start lifting" : "Done, next"}</button>
-    <div class="row center">${x.slot ? `<button class="btn quiet" data-act="warm-swap" data-slot="${x.slot}">Change</button>` : ""}<button class="btn quiet" data-act="guide" data-ex="${x.ex}">How to do it</button><button class="btn quiet" data-act="warm-next" data-skip="1">Skip</button></div>
+    ${cue ? `<p class="warm-cue">${esc(cue)}</p>` : ""}
+    <p class="warm-next">Next · <b>${esc(next)}</b></p>
+    <button class="start${x.sec && warmLeft(rec, x) <= 0 ? " ready" : ""}" id="warmNext" data-act="warm-next">${last ? "Warm-up complete" : "Done · next move"}</button>
+    <div class="warm-actions">${x.slot ? `<button class="btn quiet" data-act="warm-swap" data-slot="${x.slot}">Change</button>` : ""}<button class="btn quiet" data-act="guide" data-ex="${x.ex}">How to do it</button><button class="btn quiet" data-act="warm-next" data-skip="1">Skip</button></div>
   </div>`;
 }
 
@@ -263,6 +317,7 @@ function warmSwapSheet(rec, slotId) {
   $$("[data-wswap]", $("#sheetBody")).forEach((btn) =>
     btn.addEventListener("click", () => {
       const id = btn.dataset.wswap;
+      FX.stopVoice();
       rec.plan.warmup = rec.plan.warmup.map((x) => (x.slot === slotId ? warmSwap(x, id) : x));
       S.upsert(C.db, rec);
       C.setSettings({ warm: { ...(C.settings().warm || {}), [slotId]: id } });
@@ -270,6 +325,7 @@ function warmSwapSheet(rec, slotId) {
       FX.SFX.tap();
       toast(`Warm-up: ${exInfo(id).short || exInfo(id).name}`);
       C.render();
+      if (rec.ui.block === -1 && rec.plan.warmup[rec.ui.wi]?.slot === slotId) sayWarm(rec);
     }),
   );
   return true;
@@ -293,6 +349,15 @@ export function fmtSet(exId, w, r, u) {
   if (!weighted) return rTxt || `${r} reps`;
   const wTxt = plOf(exId) ? L.wText(exId, w, u, SD()) : E1.load === "assist" ? `${L.num(w, u)} ${u} assist` : E1.load === "bodyweight" ? `+${L.num(w, u)} ${u}` : `${L.num(w, u)} ${u}`;
   return `${wTxt} × ${rTxt || r}`;
+}
+
+// Only the current prescription gets large type; units stay attached and quieter.
+function sessionDose(exId, w, r) {
+  const E1 = exInfo(exId);
+  const weighted = hasWeight(exId) && w !== null && w !== undefined && w !== "" && !(E1.load === "bodyweight" && !(Number(w) > 0));
+  const weight = `${E1.load === "bodyweight" && !plOf(exId) ? "+" : ""}${shownW(exId, w)}`;
+  const unit = E1.unit === "sec" ? "sec" : E1.unit === "m" ? "m" : E1.perSide ? "reps / side" : "reps";
+  return `<div class="session-dose" aria-label="${esc(fmtSet(exId, w, r, uOf(exId)))}"><div>${weighted ? `<b>${esc(weight)}</b><span>${esc(weightLabel(exId).replace(/^\+/, "").toLowerCase())}</span></div><span class="dose-times" aria-hidden="true">×</span><div>` : ""}<b>${esc(r ?? "–")}</b><span>${unit}</span></div></div>`;
 }
 const nrow = (k, v, sub, today) => `<div class="nrow${today ? " today" : ""}"><span>${esc(k)}</span><b>${esc(v)}</b><i>${esc(sub || "")}</i></div>`;
 const sameW = (a, b) => Math.abs((Number(a) || 0) - (Number(b) || 0)) < 0.01;
@@ -352,7 +417,7 @@ function numbersBlock(rec, it, s, { why = true } = {}) {
         ? `<p class="why">First time: a light guess from your body weight, <button class="linkish" data-act="bodyweight">${esc(`${L.bwNum(S1.bodyweight, S1.unit)} ${S1.unit}`)}</button>. Lift what feels right and log it.</p>`
         : `<p class="why">${esc(sug.why)}</p>`;
   }
-  return `<div class="nums">${rows.join("")}</div>${line}`;
+  return `<div class="nums">${rows.join("")}</div>${line ? `<details class="session-detail"><summary>Why this target?</summary>${line}</details>` : ""}`;
 }
 
 function dial(idx, f, v, label, step, exId) {
@@ -426,8 +491,7 @@ function setInfo(rec, st) {
     // How hard: reps left in the tank. A hold or a carry has no reps to leave.
     rir: circuit || (E1.unit || "reps") !== "reps" ? "" : p.test ? `<span>Until a rep fails</span>` : `<span>Stop ${esc(it.rir ? `${it.rir} or more` : p.rirText)} reps short</span>`,
     wt: hasWeight(s.ex) && !circuit,
-    tag: circuit ? `ROUND ${s.k + 1} OF ${b.rounds}` : `${st.b + 1} OF ${p.blocks.length}${b.optional ? " · IF TIME" : ""}`,
-    label: circuit ? `Move ${s.i + 1} of ${b.items.length}` : b.type === "pair" ? `Superset ${s.i ? "B" : "A"} · set ${s.k + 1} of ${total}` : `Set ${s.k + 1} of ${total}`,
+    label: circuit ? `Round ${s.k + 1} of ${b.rounds} · Move ${s.i + 1} of ${b.items.length}` : b.type === "pair" ? `Working set ${s.k + 1} of ${total} · superset ${s.i ? "B" : "A"}` : `Working set ${s.k + 1} of ${total}`,
     target: circuit ? it.repsText : `${repRange(it.reps, E1.unit)}${E1.unit === "reps" ? " reps" : ""}${E1.perSide ? " each side" : ""}`,
   };
 }
@@ -475,10 +539,9 @@ function setStep(rec, st) {
   return readyStep(rec, st);
 }
 
-// 1. Ready: the exercise, last time, best, today's numbers and why, then Start.
+// 1. Ready: today's dose first, with history and guidance available on demand.
 function readyStep(rec, st) {
-  const { b, s, it, circuit, tag, label, target, rir } = setInfo(rec, st);
-  const src = imgSrc(it.ex, it.base);
+  const { b, s, it, circuit, label, target, rir } = setInfo(rec, st);
   let then = "";
   if (b.type === "pair") {
     const o = b.items[1 - s.i];
@@ -487,19 +550,23 @@ function readyStep(rec, st) {
     const nx = b.items[s.i + 1];
     then = `<div class="then">${nx ? `Then ${esc(nx.short || nx.name)}, no rest.` : `Last move of the round: ${b.rest} s rest after it.`}</div>`;
   }
-  return `<article class="card ex-card setcard ready">
-    <div class="ex-media">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">${tag}</span>${toolBtns(it, st.b, s.i, !!it.own)}</div>
+  return `${completionNote(rec, st)}<article class="card ex-card setcard ready">
     <div class="ex-body">
-      <div class="eyebrow">${label}</div>
-      <h1 class="ex-name">${esc(it.name)}</h1>
-      <div class="ex-meta"><span>${esc(target)}</span>${rir}</div>
+      <div class="session-card-top"><div class="session-set-label">${esc(label)}</div>${toolBtns(it, st.b, s.i, !!it.own)}</div>
+      <div class="session-exercise">${thumb(it.ex, it.base)}<h1 class="ex-name">${esc(it.name)}</h1></div>
+      ${sideGuide(s.ex)}
+      ${circuit ? `<div class="session-dose-text">${esc(target)}</div>` : sessionDose(s.ex, s.w, s.r)}
+      ${rir ? `<p class="session-effort">${rir}</p>` : ""}
+      <button class="start" data-act="set-start" data-idx="${st.idx}">${exInfo(s.ex).perSide ? `Start ${sideNames(s.ex)[0].toLowerCase()}` : circuit ? "Start move" : `Start working set ${s.k + 1}`}</button>
+      <button class="btn quiet block small" data-act="set-log" data-idx="${st.idx}">${exInfo(s.ex).perSide ? "Both sides done? Log it" : "Already done? Log it"}</button>
       ${then}
-      ${circuit ? "" : numbersBlock(rec, it, s)}
-      ${circuit ? "" : unlockLine(rec, st.b, s.i, s)}
-      ${it.note ? `<div class="muted small">${esc(it.note)}</div>` : ""}
-      <button class="start" data-act="set-start" data-idx="${st.idx}">${circuit ? "Start" : "Start set"}</button>
-      <button class="btn quiet block small" data-act="set-log" data-idx="${st.idx}">Already done? Log it</button>
-      ${setTrail(rec, st.b, s.i, st.idx)}
+      <details class="session-detail"><summary>History & guidance</summary><div class="session-details-body">
+        <p>${esc(target)}</p>
+        ${circuit ? "" : numbersBlock(rec, it, s)}
+        ${circuit ? "" : unlockLine(rec, st.b, s.i, s)}
+        ${it.note ? `<p>${esc(it.note)}</p>` : ""}
+        ${setTrail(rec, st.b, s.i, st.idx)}
+      </div></details>
     </div>
   </article>`;
 }
@@ -512,20 +579,22 @@ function setRingPct(s, it, sec) {
 
 // 2. Lifting: a clock counting up, the target and one cue, and Done.
 function liveStep(rec, st) {
-  const { s, it, E1, circuit, label, target, rir } = setInfo(rec, st);
+  const { s, it, E1, circuit, label } = setInfo(rec, st);
   const v = rec.ui.lv[st.idx];
-  const sec = Math.max(0, (Date.now() - v.t0) / 1000);
+  const sec = sideSeconds(v);
+  const side = v.side || 0;
+  const sideName = sideNames(s.ex)[side];
   const goal = circuit ? it.repsText : fmtSet(s.ex, s.w, s.r, uOf(s.ex));
   const cue = (E1.cues || [])[0];
-  return `<div class="stepwrap live-step">
-    <div class="eyebrow center">${esc(label)}</div>
+  return `<div class="stepwrap live-step${E1.perSide ? " has-sides" : ""}${E1.unit === "sec" ? " timed-set" : " rep-set"}">
+    <div class="session-set-label center">${esc(label)}</div>
     <h1 class="ex-name center">${esc(it.name)}</h1>
-    <div class="bigring${E1.unit === "sec" ? " gold" : ""}" id="setRing"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="45"/><circle class="prog" id="setProg" cx="50" cy="50" r="45" stroke-dasharray="282.7" stroke-dashoffset="${282.7 * (1 - setRingPct(s, it, sec))}"/></svg>
-      <div class="inner"><b id="setT" data-idx="${st.idx}">${mmss(sec)}</b><span>${esc(goal)}</span></div></div>
-    ${circuit ? "" : `<div class="ex-meta center"><span>${esc(target)}</span>${rir}</div>`}
+    ${E1.perSide ? `<h2 class="side-title">${sideName}</h2><p class="side-note">Side ${side + 1} of 2 · ${side ? `${sideNames(s.ex)[0]} complete` : `${sideNames(s.ex)[1]} next`}</p>` : ""}
+    ${E1.unit === "sec" ? `<div class="bigring gold" id="setRing"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="45"/><circle class="prog" id="setProg" cx="50" cy="50" r="45" stroke-dasharray="282.7" stroke-dashoffset="${282.7 * (1 - setRingPct(s, it, sec))}"/></svg>
+      <div class="inner"><b id="setT" data-idx="${st.idx}">${mmss(sec)}</b><span>${esc(goal)}</span></div></div>` : `${circuit ? `<div class="session-dose-text">${esc(goal)}</div>` : sessionDose(s.ex, s.w, s.r)}<div class="elapsed-set"><span>Time${E1.perSide ? " this side" : ""}</span><b id="setT" data-idx="${st.idx}">${mmss(sec)}</b></div>`}
+    <button class="start cyan" data-act="${E1.perSide && !side ? "set-side" : "set-stop"}" data-idx="${st.idx}">${E1.perSide ? `${sideName} done · ${side ? "log" : "switch"}` : "Set done · log it"}</button>
     ${cue ? `<p class="cue">${esc(cue)}</p>` : ""}
-    <button class="start cyan" data-act="set-stop" data-idx="${st.idx}">Done</button>
-    <button class="btn quiet block small" data-act="set-cancel" data-idx="${st.idx}">Not started yet</button>
+    <button class="btn quiet block small" data-act="${E1.perSide && side ? "set-side-back" : "set-cancel"}" data-idx="${st.idx}">${E1.perSide && side ? "Back to left side" : "Not started yet"}</button>
   </div>`;
 }
 
@@ -536,24 +605,22 @@ function logStep(rec, st) {
   const { s, it, E1, wt, label } = setInfo(rec, st);
   const v = (rec.ui.lv || {})[st.idx] || {};
   const fix = !!(v.redo || s.reopened);
-  const dur = v.t0 && v.t1 ? (v.t1 - v.t0) / 1000 : s.dur || 0;
   const rest = fix || !v.t1 ? 0 : restAfter(rec, st.idx);
   const until = rest ? v.t1 + rest * 1000 : 0;
-  const bits = [dur ? `<span>Took <b>${mmss(dur)}</b></span>` : "", until ? `<span id="logRest" data-until="${until}">${restLine((until - Date.now()) / 1000)}</span>` : ""].filter(Boolean);
-  const q = E1.unit === "sec" ? "How long did you hold?" : E1.unit === "m" ? "How far did you go?" : "How many reps?";
+  const q = fix ? "Edit set" : E1.perSide ? "Log both sides" : "Log set";
   const wstep = wt ? L.gridFor(s.ex, C.db.records, SD(), uOf(s.ex)).step || L.defaultStep(s.ex, uOf(s.ex), SD()) || 1 : 1;
   const rstep = E1.unit === "sec" || E1.unit === "m" ? 5 : 1;
   return `<article class="card stepcard logcard" data-row="${st.idx}">
-    <div class="row between"><div class="eyebrow">${esc(label)}${fix ? " · fix it" : ""}</div>${toolBtns(it, st.b, s.i, !!it.own)}</div>
+    <div class="session-card-top"><div class="session-set-label">${esc(label)}</div>${toolBtns(it, st.b, s.i, !!it.own)}</div>
     <div class="logname">${esc(it.name)}</div>
     <h1 class="logq">${q}</h1>
-    ${bits.length ? `<div class="logmeta">${bits.join("")}</div>` : ""}
-    ${dial(st.idx, "r", s.r, unitLabel(s.ex), rstep)}
+    ${E1.perSide ? `<p class="side-note">Per side · use the lower ${E1.unit === "sec" ? "time" : E1.unit === "m" ? "distance" : "count"} if different.</p>` : ""}
+    ${dial(st.idx, "r", s.r, `${unitLabel(s.ex)}${E1.perSide ? " / SIDE" : ""}`, rstep)}
     ${wt ? dial(st.idx, "w", s.w, weightLabel(s.ex), wstep || 1, s.ex) : ""}
     ${wt && (E1.unit || "reps") === "reps" ? rirRow(st.idx, s.rir, !!rec.plan.test) : ""}
-    <button class="start" data-act="done" data-idx="${st.idx}">Save set</button>
+    <button class="start" data-act="done" data-idx="${st.idx}">${fix ? "Save changes" : E1.perSide ? "Save both sides" : "Save set"}</button>
+    ${until ? `<div class="log-rest" id="logRest" data-until="${until}">${restLine((until - Date.now()) / 1000)}</div>` : ""}
     ${fix ? "" : v.t0 && v.t1 ? `<button class="btn quiet block small" data-act="set-resume" data-idx="${st.idx}">Not done yet? Back to the clock</button>` : v.t1 ? `<button class="btn quiet block small" data-act="set-cancel" data-idx="${st.idx}">Not done yet? Back</button>` : ""}
-    ${setTrail(rec, st.b, s.i, st.idx)}
   </article>`;
 }
 
@@ -561,23 +628,25 @@ function logStep(rec, st) {
 // counts get better with practice, Halperin 2022). Optional: without it the session's target is used.
 function rirRow(idx, cur, test) {
   const opts = [0, 1, 2, 3, 4].map((n) => `<button class="${cur === n ? "on" : ""}" data-act="rir" data-idx="${idx}" data-n="${n}">${n === 4 ? "4+" : n}</button>`).join("");
-  return `<div class="rirq"><span>${test ? "Reps left? 0 if the last one failed" : "How many more reps could you have done?"}</span><div class="seg">${opts}</div></div>`;
+  return `<div class="rirq"><span>${test ? "Reps left? 0 if the last one failed" : "Reps left in reserve · optional"}</span><div class="seg">${opts}</div></div>`;
 }
 
 function warmSetStep(rec, st) {
   const b = rec.plan.blocks[st.b];
   const it = b.items[st.i];
   const w = it.warm[st.k];
-  const src = imgSrc(it.ex, it.base);
-  return `<article class="card ex-card setcard">
-    <div class="ex-media">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">WARM-UP SET ${st.k + 1} OF ${it.warm.length}</span>${toolBtns(it, st.b, st.i)}</div>
+  const key = warmKey(st.b, st.i, st.k);
+  const side = rec.ui.warmSides?.[key] || 0;
+  const perSide = exInfo(it.ex).perSide;
+  return `${completionNote(rec, st)}<article class="card ex-card setcard warm-set">
+    <div class="warm-set-heading"><div><div class="session-set-label">${st.k + 1} of ${it.warm.length} · light practice</div><h1>Warm-up set</h1></div>${toolBtns(it, st.b, st.i)}</div>
     <div class="ex-body">
-      <div class="eyebrow">Lighter first</div>
-      <h1 class="ex-name">${esc(it.name)}</h1>
-      <div class="bignum">${plOf(it.ex) ? `<small>plate </small>${shownW(it.ex, w.w)}` : `${L.num(w.w, uOf(it.ex))}<small> ${uOf(it.ex)}${it.load === "db" ? " each" : ""}</small>`} <span class="muted">×</span> ${w.r}</div>
-      <p class="muted small center" style="margin:0">Easy and smooth, to groove the movement before the real sets. Nothing to log.</p>
-      <button class="start" data-act="wset-done" data-k="${warmKey(st.b, st.i, st.k)}">Done</button>
+      <div class="session-exercise">${thumb(it.ex, it.base)}<h2 class="ex-name">${esc(it.name)}</h2></div>
+      ${perSide ? `<h2 class="side-title">${sideNames(it.ex)[side]}</h2><p class="side-note">Side ${side + 1} of 2 · ${side ? `${sideNames(it.ex)[0]} complete` : `${sideNames(it.ex)[1]} next`}</p>` : ""}
+      ${sessionDose(it.ex, w.w, w.r)}
+      <button class="start" data-act="wset-done" data-k="${key}">${perSide ? side ? "Both sides warm · done" : "Left side warm · switch right" : "Warm-up set done"}</button>
       <button class="btn quiet block" data-act="wset-skip" data-block="${st.b}" data-item="${st.i}">Skip the warm-up sets</button>
+      ${workingPreview(rec, st)}
     </div>
   </article>`;
 }
@@ -605,7 +674,7 @@ function endStep(rec) {
   const done = rec.sets.filter((s) => s.done).length;
   const min = Math.max(1, Math.round((Date.now() - Date.parse(rec.start)) / 60000));
   return `<div class="card stepcard center">
-    <div class="eyebrow">Every set done</div>
+    <div class="eyebrow">Session complete</div>
     <h1 class="display gradient" style="font-size:4.2rem;margin:0">${done} sets</h1>
     <p class="muted" style="margin:0">${min} minutes. Save it and see how it went.</p>
     <button class="start" data-act="finish">Finish session</button>
@@ -616,13 +685,17 @@ function restStep(rec) {
   const u = rec.ui;
   const left = (u.restUntil - Date.now()) / 1000;
   const total = Math.max(1, u.restTotal);
+  const next = stepOf(rec, true);
+  const afterWarm = u.restWarm && u.warm && u.warm[u.restWarm];
+  const progress = runCard(rec);
   return `<div class="stepwrap rest-step">
-    <div class="eyebrow center" style="color:var(--cyan)">Rest</div>
+    ${afterWarm ? `<div class="exercise-complete">${SVG.check}<span>Warm-up complete · <b>working sets next</b></span></div>` : completionNote(rec, next)}
+    <div class="eyebrow center">${afterWarm ? "Short rest" : "Rest & reset"}</div>
     <div class="bigring${left <= 10 ? " warn" : ""}" id="restRing"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="45"/><circle class="prog" id="restProg" cx="50" cy="50" r="45" stroke-dasharray="282.7" stroke-dashoffset="${282.7 * (1 - Math.max(0, left) / total)}"/></svg>
       <div class="inner"><b id="restT">${left > 0 ? mmss(Math.ceil(left)) : "GO"}</b><span>of ${esc(restText(total))}</span></div></div>
-    <div class="row center"><button class="btn" data-act="rest-add">+30 s</button><button class="btn gold" data-act="rest-skip">Skip rest</button></div>
-    ${runCard(rec)}
+    <div class="row center"><button class="btn" data-act="rest-add">+30 s</button><button class="btn gold" data-act="rest-skip">Ready now</button></div>
     ${nextCard(rec)}
+    ${progress ? `<details class="session-detail"><summary>Session progress</summary>${progress}</details>` : ""}
     <button class="btn quiet block" data-act="undo-last">Undo the last set</button>
   </div>`;
 }
@@ -646,20 +719,18 @@ function nextCard(rec) {
   const same = li >= 0 && rec.sets[li].b === st.b && rec.sets[li].i === s.i;
   const total = rec.sets.filter((x) => x.b === st.b && x.i === s.i).length;
   const u = uOf(s.ex);
-  const what =
-    st.t === "wset"
-      ? `Warm-up set: ${L.wText(it.ex, it.warm[st.k].w, u, SD())} × ${it.warm[st.k].r}`
-      : b.type === "circuit"
-        ? `Round ${s.k + 1} of ${b.rounds} · ${esc(it.repsText)}`
-        : `Set ${s.k + 1} of ${total} · ${esc(fmtSet(s.ex, s.w, s.r ?? "", u))}`;
+  const warm = st.t === "wset";
+  const afterWarm = !!rec.ui.restWarm;
+  const fresh = !same && !afterWarm && !exerciseStarted(rec, st.b, s.i);
+  const what = warm ? fmtSet(it.ex, it.warm[st.k].w, it.warm[st.k].r, u) : b.type === "circuit" ? it.repsText : fmtSet(s.ex, s.w, s.r ?? "", u);
+  const label = warm ? `Warm-up set ${st.k + 1} of ${it.warm.length}` : b.type === "circuit" ? `Round ${s.k + 1} of ${b.rounds}` : `Working set ${s.k + 1} of ${total}`;
   const adj = it.own ? null : (rec.ui.adj || {})[`${s.b}-${s.i}`];
-  if (same) return `<div class="card nextcard">${thumb(it.ex, it.base)}<div><div class="eyebrow">Next</div><b>${what}</b>${adj && st.t === "set" ? `<p class="why adj" style="margin:4px 0 0">${esc(adj.why)}</p>` : ""}${st.t === "set" ? unlockLine(rec, st.b, s.i, s) : ""}</div></div>`;
-  const src = imgSrc(it.ex, it.base);
-  const nums = b.type === "circuit" ? `<div class="ex-meta"><span>${what}</span></div>` : `${numbersBlock(rec, it, s)}${st.t === "wset" ? `<div class="muted small">First a lighter set: ${L.wText(it.ex, it.warm[st.k].w, u, SD())} × ${it.warm[st.k].r}.</div>` : ""}`;
-  return `<article class="card ex-card">
-    <div class="ex-media short">${src ? `<img src="${src}" alt="">` : ""}<span class="ex-tag">NEXT</span>${toolBtns(it, st.b, s.i)}</div>
-    <div class="ex-body" style="padding-top:0"><h2 class="ex-name" style="font-size:1.6rem">${esc(it.name)}</h2>${nums}
-    <div class="muted small">Walk over and set it up while you rest.</div></div>
+  return `<article class="card next-exercise${warm ? " next-warm" : ""}">
+    <div class="next-exercise-head">${thumb(it.ex, it.base)}<div><div class="eyebrow">${fresh ? "Next · new exercise" : "Up next"}</div><h2>${esc(it.name)}</h2></div>${toolBtns(it, st.b, s.i, true)}</div>
+    <div class="next-dose"><span class="set-kind ${warm ? "warm" : "work"}">${esc(label)}</span><b>${esc(what)}</b></div>
+    ${warm ? workingPreview(rec, st) : ""}
+    ${exInfo(it.ex).perSide ? `<p class="side-note">${sideNames(it.ex).join(" → ")} · then log both</p>` : ""}
+    ${adj && st.t === "set" ? `<p class="why adj">${esc(adj.why)}</p>` : ""}
   </article>`;
 }
 
@@ -708,6 +779,9 @@ function overviewSheet(rec) {
         if (p.blocks[bi].optional) u.opt = { ...(u.opt || {}), [bi]: "do" };
       }
       u.restUntil = 0;
+      delete u.restWarm;
+      if (u.checkpoint) u.checkpointSeen = `${u.checkpoint.b}-${u.checkpoint.i}`;
+      delete u.checkpoint;
       S.upsert(C.db, rec);
       closeSheet();
       FX.SFX.tap();
@@ -734,6 +808,7 @@ async function redoSet(rec, idx) {
 
 function undoSet(rec, idx) {
   const s = rec.sets[idx];
+  delete rec.ui.checkpoint;
   // Its log screen comes back with its numbers, and after it the rest that was running, if any.
   lvOf(rec)[idx] = { redo: true, t: s.t, restUntil: rec.ui.restUntil > Date.now() ? rec.ui.restUntil : 0, restTotal: rec.ui.restTotal || 0 };
   s.done = false;
@@ -853,26 +928,46 @@ export async function onAct(act, el) {
       const lv = lvOf(rec);
       // One clock at a time: one left running on a set he moved away from is dropped.
       for (const k of Object.keys(lv)) if (lv[k].t0 && !lv[k].t1) delete lv[k];
-      lv[idx] = { t0: Date.now() };
+      const now = Date.now();
+      lv[idx] = { t0: now, ...(exInfo(rec.sets[idx].ex).perSide ? { side: 0, sideAt: now } : {}) };
       return setMove(rec, () => {
         FX.SFX.go();
         FX.buzz(40);
       });
     }
+    case "set-side": {
+      const v = lvOf(rec)[idx];
+      if (!v?.t0 || v.t1 || v.side === 1 || !exInfo(rec.sets[idx].ex).perSide) return true;
+      v.firstSideSec = sideSeconds(v);
+      v.side = 1;
+      v.sideAt = Date.now();
+      delete v.beep;
+      return setMove(rec, () => { FX.SFX.go(); FX.buzz([40, 40, 40]); });
+    }
+    case "set-side-back": {
+      const v = lvOf(rec)[idx];
+      if (!v || v.t1 || v.side !== 1) return true;
+      v.side = 0;
+      v.sideAt = v.t0;
+      delete v.firstSideSec;
+      delete v.beep;
+      return setMove(rec, () => FX.SFX.undo());
+    }
     case "set-stop": {
       const v = lvOf(rec)[idx];
       if (!v || !v.t0 || v.t1) return true;
-      v.t1 = Date.now();
       const s = rec.sets[idx];
+      if (exInfo(s.ex).perSide && v.side !== 1) return true;
+      v.t1 = Date.now();
       // A hold is logged as the time it lasted.
-      if (s && exInfo(s.ex).unit === "sec") s.r = Math.max(1, Math.round((v.t1 - v.t0) / 1000));
+      if (s && exInfo(s.ex).unit === "sec") s.r = Math.max(1, Math.round(exInfo(s.ex).perSide ? Math.min(v.firstSideSec, (v.t1 - v.sideAt) / 1000) : (v.t1 - v.t0) / 1000));
       return setMove(rec, () => {
         FX.SFX.restDone();
         FX.buzz([60, 40, 60]);
       });
     }
     case "set-log":
-      lvOf(rec)[idx] = { t1: Date.now() };
+      lvOf(rec)[idx] = { t1: Date.now(), ...(exInfo(rec.sets[idx].ex).perSide ? { side: 1 } : {}) };
       return setMove(rec, () => FX.SFX.tap());
     case "set-cancel":
       delete lvOf(rec)[idx];
@@ -920,6 +1015,7 @@ export async function onAct(act, el) {
         else FX.setDone(el, { n: i });
         sayWarm(rec);
       } else {
+        FX.stopVoice();
         rec.ui.warmFinished = true;
         rec.ui.warmDone = w.some((_, k) => rec.ui.warm["w" + k] === true);
         rec.ui.block = firstOpenBlock(rec, 0);
@@ -932,6 +1028,7 @@ export async function onAct(act, el) {
       return true;
     }
     case "warm-skip":
+      FX.stopVoice();
       rec.ui.warmFinished = true;
       rec.ui.warmDone = false;
       rec.ui.block = firstOpenBlock(rec, 0);
@@ -941,10 +1038,16 @@ export async function onAct(act, el) {
       return true;
     case "wset-done": {
       const key = el.dataset.k;
-      rec.ui.warm = rec.ui.warm || {};
-      rec.ui.warm[key] = true;
+      const current = stepOf(rec);
+      if (current.t !== "wset" || key !== warmKey(current.b, current.i, current.k)) return true;
       const [bi, ii] = key.split("-").map(Number);
       const it = rec.plan.blocks[bi].items[ii];
+      if (exInfo(it.ex).perSide && !rec.ui.warmSides?.[key]) {
+        rec.ui.warmSides = { ...rec.ui.warmSides, [key]: 1 };
+        return setMove(rec, () => FX.SFX.go());
+      }
+      rec.ui.warm = rec.ui.warm || {};
+      rec.ui.warm[key] = true;
       const lastWarm = it.warm.every((_, k) => rec.ui.warm[warmKey(bi, ii, k)]);
       // A short rest after the last lighter set, then the first real set.
       if (lastWarm) {
@@ -991,6 +1094,7 @@ export async function onAct(act, el) {
       const wk = rec.ui.restWarm;
       if (wk && rec.ui.warm && rec.ui.warm[wk]) {
         delete rec.ui.warm[wk];
+        if (rec.ui.warmSides) delete rec.ui.warmSides[wk];
         delete rec.ui.restWarm;
         rec.ui.restUntil = 0;
         lastToggle = Date.now();
@@ -1071,6 +1175,7 @@ function toggleSet(rec, idx, el) {
     return true;
   }
   const v = (rec.ui.lv || {})[idx] || null;
+  const isCorrection = !!(v?.redo || s.reopened);
   const u0 = uOf(s.ex);
   const row = document.querySelector(`[data-row="${idx}"]`);
   let typed = false;
@@ -1157,6 +1262,7 @@ function toggleSet(rec, idx, el) {
   const celebrate = !!(pr && pr.best && pr.best.slot === idx && !pr.had);
   const prHit = celebrate ? pr.best : null;
   const complete = blockComplete(rec, s.b);
+  const exerciseDone = !rec.sets.some((x) => x.b === s.b && x.i === s.i && !x.done);
   const doneCount = rec.sets.filter((x) => x.done).length;
 
   // The rest runs from the end of the set (Done on the clock), not from when it was logged. A set
@@ -1174,22 +1280,28 @@ function toggleSet(rec, idx, el) {
   rec.ui.restUntil = until;
   rec.ui.restTotal = until ? Math.max(total, Math.ceil((until - Date.now()) / 1000)) : 0;
   rec.ui.beeped = {};
+  const exerciseMoment = exerciseDone && !isCorrection && !allDone;
+  delete rec.ui.checkpoint;
+  if (exerciseDone) rec.ui.checkpointSeen = `${s.b}-${s.i}`;
   if (rec.ui.lv) delete rec.ui.lv[idx];
   S.upsert(C.db, rec);
 
   let word = "";
   if (celebrate) FX.pr(el, prHit.text);
-  else word = FX.setDone(el, { last: complete, n: doneCount });
+  else word = FX.setDone(el, { last: exerciseDone, n: doneCount });
   C.render();
   window.scrollTo({ top: 0 });
-  if (!until && !complete && !allDone) {
+  if (exerciseMoment) {
+    const progress = exerciseProgress(rec);
+    FX.exerciseComplete(it.name, progress.done, progress.left);
+  }
+  if (!exerciseMoment && !until && !complete && !allDone) {
     const nx = stepOf(rec);
     const ns = nx.idx !== undefined ? rec.sets[nx.idx] : null;
     if (ns) toast(`Now ${exName(ns.ex)}`, null, null, 1600);
-  } else if (word && !complete) toast(word, null, null, 1200);
+  } else if (word && !complete && !exerciseMoment) toast(word, null, null, 1200);
   const won = !complete || !E.canUnlock(rec, b) ? [] : b.items.map((x, i) => [x, E.nextAfter(C.db.records, rec, s.b, i, { settings: C.settings(), slots: slotsOf(rec) })]).filter(([, n]) => n && n.basis === "up");
   if (won.length) FX.unlocked(`Unlocked: ${won.map(([x, n]) => `${(x.short || x.name).toLowerCase().replace(/^db /, "DB ")} ${L.wText(x.ex, n.w, uOf(x.ex), SD())}`).join(", ")}`, celebrate ? 1300 : 250);
-  else if (complete && !allDone) FX.banner(`${b.type === "single" ? it.short || it.name : b.type === "pair" ? "Superset" : "Circuit"} done`);
   tick(true);
   return true;
 }
@@ -1244,11 +1356,13 @@ function applySwap(rec, bi, ii, id) {
   const it = b.items[ii];
   const E1 = exInfo(id);
   const was = it.ex;
+  if (rec.ui.restWarm?.startsWith(`${bi}-${ii}-`)) delete rec.ui.restWarm;
   const sug = E.suggestLoad(id, C.db.records, it.reps, { todayISO: rec.date, settings: C.settings(), ramp: rec.plan.rampCtx || null, deload: rec.deload, rir: it.rir ?? rec.plan.rir });
   Object.assign(it, { ex: id, name: E1.name, short: E1.short, unit: E1.unit, load: E1.load, perSide: E1.perSide, swapped: id !== it.base, suggestion: sug, warm: [] });
   it.targets = Array.from({ length: it.sets }, (_, k) => ({ w: sug.w, r: sug.perSet && sug.perSet[k] !== undefined ? sug.perSet[k] : sug.reps }));
-  rec.sets.forEach((s) => {
+  rec.sets.forEach((s, idx) => {
     if (s.b === bi && s.i === ii && !s.done && (!s.reopened || s.ex === was)) {
+      if (rec.ui.lv && !s.reopened) delete rec.ui.lv[idx];
       Object.assign(s, { ex: id, w: sug.w, r: it.targets[s.k] ? it.targets[s.k].r : sug.reps, editedW: false });
       if (sug.u === "lb" && hasWeight(id)) s.u = "lb";
       else delete s.u;
@@ -1256,6 +1370,7 @@ function applySwap(rec, bi, ii, id) {
   });
   // The line about the old exercise's last set does not apply to the new one.
   if (rec.ui.adj) delete rec.ui.adj[`${bi}-${ii}`];
+  for (const key of Object.keys(rec.ui.warmSides || {})) if (key.startsWith(`${bi}-${ii}-`)) delete rec.ui.warmSides[key];
   S.upsert(C.db, rec);
 }
 
@@ -1418,6 +1533,7 @@ async function sessionMenu(rec) {
       if (m === "discard") {
         const yes = await confirmSheet("Discard the session?", done ? `The ${plural(done, "set")} done today are deleted.` : "", "Discard", "Keep it", true);
         if (yes) {
+          FX.stopVoice();
           S.removeRecord(C.db, rec.id);
           FX.keepAwake(false);
           FX.SFX.undo();
@@ -1459,6 +1575,7 @@ function pendingSets(rec) {
 }
 
 export function finishLift(rec, { quiet = false } = {}) {
+  FX.stopVoice();
   const pend = pendingSets(rec);
   for (const i of pend) {
     const s = rec.sets[i];
@@ -1566,22 +1683,25 @@ function tickSet(rec) {
     const v = (rec.ui.lv || {})[idx];
     const s = rec.sets[idx];
     if (v && v.t0 && !v.t1 && s) {
-      const sec = (Date.now() - v.t0) / 1000;
+      const sec = sideSeconds(v);
       t.textContent = mmss(sec);
       const it = itemFor(rec, s);
       const prog = $("#setProg");
       if (prog) prog.setAttribute("stroke-dashoffset", String(282.7 * (1 - setRingPct(s, it, sec))));
       if (exInfo(s.ex).unit === "sec" && it.reps) {
         v.beep = v.beep || {};
-        if (sec >= it.reps[0] && !v.beep.lo) {
+        if (sec >= it.reps[1]) {
+          // A throttled tick can cross both bounds: only the completion cue is useful now.
+          v.beep.lo = 1;
+          if (!v.beep.hi) {
+            v.beep.hi = 1;
+            FX.SFX.restDone();
+            FX.buzz([200, 80, 200]);
+          }
+        } else if (sec >= it.reps[0] && !v.beep.lo) {
           v.beep.lo = 1;
           FX.SFX.count();
           FX.buzz(40);
-        }
-        if (sec >= it.reps[1] && !v.beep.hi) {
-          v.beep.hi = 1;
-          FX.SFX.restDone();
-          FX.buzz([200, 80, 200]);
         }
       }
     }
@@ -1744,9 +1864,8 @@ function tickIntervals(rec) {
   if (!at.step) {
     if (!said.end) {
       said.end = 1;
-      FX.SFX.fanfare();
-      FX.say("Four by four done. Well done.");
       finishCardio(rec);
+      FX.say("Four by four done. Well done.");
     }
     return;
   }
@@ -1800,6 +1919,7 @@ export function onCardioAct(act, el) {
       C.render();
       return true;
     case "pause":
+      FX.stopVoice();
       if (rec.ui.pausedAt) {
         rec.ui.paused += (Date.now() - rec.ui.pausedAt) / 1000;
         rec.ui.pausedAt = null;
@@ -1811,6 +1931,7 @@ export function onCardioAct(act, el) {
     case "iv-skip":
       confirmSheet("Skip the rest of this part?", "", "Skip", "Keep going").then((yes) => {
         if (!yes || active() !== rec) return;
+        FX.stopVoice();
         const at = stepAt(CARDIO.INTERVALS.steps, elapsed(rec));
         rec.ui.skipped += at.left;
         S.upsert(C.db, rec);
@@ -1819,6 +1940,7 @@ export function onCardioAct(act, el) {
       return true;
     case "cardio-finish":
       if (rec.ui.picking) {
+        FX.stopVoice();
         S.removeRecord(C.db, rec.id);
         FX.keepAwake(false);
         C.render();
@@ -1840,6 +1962,7 @@ export function onCardioAct(act, el) {
           closeSheet();
           if (b.dataset.m === "finish") finishCardio(rec);
           if (b.dataset.m === "discard") {
+            FX.stopVoice();
             S.removeRecord(C.db, rec.id);
             FX.keepAwake(false);
             C.render();
@@ -1855,6 +1978,7 @@ export function onCardioAct(act, el) {
 // watching is capped (the 4x4 at its full length, easy cardio at twice the target).
 const IV_TOTAL = CARDIO.INTERVALS.steps.reduce((s, x) => s + x.sec, 0);
 export function finishCardio(rec, { quiet = false } = {}) {
+  FX.stopVoice();
   const before = C.db.records.filter((r) => r.id !== rec.id);
   const pos = rec.mode === "intervals" ? Math.min(elapsed(rec), IV_TOTAL) : elapsed(rec);
   const cap = rec.mode === "intervals" ? IV_TOTAL : (rec.target || 40) * 120;
@@ -1949,6 +2073,7 @@ export function onMobilityAct(act) {
   const rec = active();
   if (!rec || rec.kind !== "mobility") return false;
   if (act === "pause") {
+    FX.stopVoice();
     if (rec.ui.pausedAt) {
       rec.ui.paused += (Date.now() - rec.ui.pausedAt) / 1000;
       rec.ui.pausedAt = null;
@@ -1958,6 +2083,7 @@ export function onMobilityAct(act) {
     return true;
   }
   if (act === "mob-skip") {
+    FX.stopVoice();
     const at = stepAt(MOBILITY, elapsed(rec));
     rec.ui.skipped += at.left;
     S.upsert(C.db, rec);
@@ -1970,6 +2096,7 @@ export function onMobilityAct(act) {
     else
       confirmSheet("Stop the flow?", "Under five positions, so nothing is saved.", "Stop", "Keep going", true).then((yes) => {
         if (!yes || active() !== rec) return;
+        FX.stopVoice();
         S.removeRecord(C.db, rec.id);
         FX.keepAwake(false);
         C.render();
@@ -1980,6 +2107,7 @@ export function onMobilityAct(act) {
 }
 
 function finishMobility(rec) {
+  FX.stopVoice();
   const before = C.db.records.filter((r) => r.id !== rec.id);
   const at = stepAt(MOBILITY, elapsed(rec));
   rec.completed = Math.min(MOBILITY.length, at.i);

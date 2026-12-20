@@ -1,0 +1,283 @@
+{
+  "voice": "cedar",
+  "model": "gpt-realtime-2.1-mini",
+  "generated": "2026-12-20T12:41:42.522Z",
+  "clips": {
+    "Wall slides. 2 sets of 10.": {
+      "file": "audio/coach/preview-warmup.wav",
+      "text": "Wall slides. 2 sets of 10.",
+      "transcript": "Wall slides. 2 sets of 10.",
+      "seconds": 2.5
+    },
+    "That's a personal record. Strong work.": {
+      "file": "audio/coach/preview-pr.wav",
+      "text": "That's a personal record. Strong work.",
+      "transcript": "That's a personal record. Strong work.",
+      "seconds": 2.7
+    },
+    "Bike. 5 minutes easy.": {
+      "file": "audio/coach/warm-bike-5-min-easy.wav",
+      "text": "Bike. 5 minutes easy.",
+      "transcript": "Bike. 5 minutes easy.",
+      "seconds": 2.9
+    },
+    "Time. Next, Bike.": {
+      "file": "audio/coach/next-bike.wav",
+      "text": "Time. Next, Bike.",
+      "transcript": "Time. Next, Bike.",
+      "seconds": 2.4
+    },
+    "Stairs. 5 minutes easy.": {
+      "file": "audio/coach/warm-stair_climber-5-min-easy.wav",
+      "text": "Stairs. 5 minutes easy.",
+      "transcript": "Stairs. 5 minutes easy.",
+      "seconds": 2.7
+    },
+    "Time. Next, Stairs.": {
+      "file": "audio/coach/next-stair_climber.wav",
+      "text": "Time. Next, Stairs.",
+      "transcript": "Time. Next, Stairs.",
+      "seconds": 2.55
+    },
+    "Incline walk. 5 minutes easy.": {
+      "file": "audio/coach/warm-incline_walk-5-min-easy.wav",
+      "text": "Incline walk. 5 minutes easy.",
+      "transcript": "Incline walk. 5 minutes easy.",
+      "seconds": 2.5
+    },
+    "Time. Next, Incline walk.": {
+      "file": "audio/coach/next-incline_walk.wav",
+      "text": "Time. Next, Incline walk.",
+      "transcript": "Time. Next, Incline walk.",
+      "seconds": 2.45
+    },
+    "Rower. 5 minutes easy.": {
+      "file": "audio/coach/warm-rower-5-min-easy.wav",
+      "text": "Rower. 5 minutes easy.",
+      "transcript": "Rower. 5 minutes easy.",
+      "seconds": 2.5
+    },
+    "Time. Next, Rower.": {
+      "file": "audio/coach/next-rower.wav",
+      "text": "Time. Next, Rower.",
+      "transcript": "Time. Next, Rower.",
+      "seconds": 2.15
+    },
+    "Cross-trainer. 5 minutes easy.": {
+      "file": "audio/coach/warm-cross_trainer-5-min-easy.wav",
+      "text": "Cross-trainer. 5 minutes easy.",
+      "transcript": "Cross-trainer. 5 minutes easy.",
+      "seconds": 2.3
+    },
+    "Time. Next, Cross-trainer.": {
+      "file": "audio/coach/next-cross_trainer.wav",
+      "text": "Time. Next, Cross-trainer.",
+      "transcript": "Time. Next, Cross-trainer.",
+      "seconds": 2.7
+    },
+    "Time. Next, Wall slides.": {
+      "file": "audio/coach/next-wall_slide.wav",
+      "text": "Time. Next, Wall slides.",
+      "transcript": "Time. Next, Wall slides.",
+      "seconds": 2.8
+    },
+    "Arm circles. 10 each way.": {
+      "file": "audio/coach/warm-arm_circle-10-each-way.wav",
+      "text": "Arm circles. 10 each way.",
+      "transcript": "Arm circles. 10 each way.",
+      "seconds": 2.4
+    },
+    "Time. Next, Arm circles.": {
+      "file": "audio/coach/next-arm_circle.wav",
+      "text": "Time. Next, Arm circles.",
+      "transcript": "Time. Next, Arm circles.",
+      "seconds": 2.35
+    },
+    "Band pull-apart. 15 reps.": {
+      "file": "audio/coach/warm-band_pull_apart-15-reps.wav",
+      "text": "Band pull-apart. 15 reps.",
+      "transcript": "Band pull-apart. 15 reps.",
+      "seconds": 2.95
+    },
+    "Time. Next, Band pull-apart.": {
+      "file": "audio/coach/next-band_pull_apart.wav",
+      "text": "Time. Next, Band pull-apart.",
+      "transcript": "Time. Next, Band pull-apart.",
+      "seconds": 2.6
+    },
+    "Bodyweight squat. 10 slow reps.": {
+      "file": "audio/coach/warm-bw_squat-10-slow-reps.wav",
+      "text": "Bodyweight squat. 10 slow reps.",
+      "transcript": "Bodyweight squat. 10 slow reps.",
+      "seconds": 3.35
+    },
+    "Time. Next, Bodyweight squat.": {
+      "file": "audio/coach/next-bw_squat.wav",
+      "text": "Time. Next, Bodyweight squat.",
+      "transcript": "Time. Next, Bodyweight squat.",
+      "seconds": 2.95
+    },
+    "Leg swings. 10 each way, each leg.": {
+      "file": "audio/coach/warm-leg_swing-10-each-way-each-leg.wav",
+      "text": "Leg swings. 10 each way, each leg.",
+      "transcript": "Leg swings. 10 each way, each leg.",
+      "seconds": 3.25
+    },
+    "Time. Next, Leg swings.": {
+      "file": "audio/coach/next-leg_swing.wav",
+      "text": "Time. Next, Leg swings.",
+      "transcript": "Time. Next, Leg swings.",
+      "seconds": 2.5
+    },
+    "Wall slides. 10 slow reps.": {
+      "file": "audio/coach/warm-wall_slide-10-slow-reps.wav",
+      "text": "Wall slides. 10 slow reps.",
+      "transcript": "Wall slides. 10 slow reps.",
+      "seconds": 2.4
+    },
+    "Time. Warm-up done.": {
+      "file": "audio/coach/warm-complete.wav",
+      "text": "Time. Warm-up done.",
+      "transcript": "Time. Warm-up done.",
+      "seconds": 2.15
+    },
+    "90/90 switches. Switch slowly.": {
+      "file": "audio/coach/mobility-hip_90_90-switch-slowly.wav",
+      "text": "90/90 switches. Switch slowly.",
+      "transcript": "90/90 switches. Switch slowly.",
+      "seconds": 3.6
+    },
+    "Deep squat hold. Hold 1 of 2.": {
+      "file": "audio/coach/mobility-deep_squat_hold-hold-1-of-2.wav",
+      "text": "Deep squat hold. Hold 1 of 2.",
+      "transcript": "Deep squat hold. Hold 1 of 2.",
+      "seconds": 3.85
+    },
+    "Deep squat hold. Hold 2 of 2.": {
+      "file": "audio/coach/mobility-deep_squat_hold-hold-2-of-2.wav",
+      "text": "Deep squat hold. Hold 2 of 2.",
+      "transcript": "Deep squat hold. Hold 2 of 2.",
+      "seconds": 3.9
+    },
+    "Couch stretch. Left leg back.": {
+      "file": "audio/coach/mobility-couch_stretch-left-leg-back.wav",
+      "text": "Couch stretch. Left leg back.",
+      "transcript": "Couch stretch. Left leg back.",
+      "seconds": 2.6
+    },
+    "World's greatest. 5 a side.": {
+      "file": "audio/coach/mobility-worlds_greatest-5-a-side.wav",
+      "text": "World's greatest. 5 a side.",
+      "transcript": "World's greatest. 5 a side.",
+      "seconds": 3
+    },
+    "Couch stretch. Right leg back.": {
+      "file": "audio/coach/mobility-couch_stretch-right-leg-back.wav",
+      "text": "Couch stretch. Right leg back.",
+      "transcript": "Couch stretch. Right leg back.",
+      "seconds": 2.3
+    },
+    "Open book. 8 a side.": {
+      "file": "audio/coach/mobility-open_book-8-a-side.wav",
+      "text": "Open book. 8 a side.",
+      "transcript": "Open book. 8 a side.",
+      "seconds": 2.5
+    },
+    "Dog to cobra. 5 slow reps.": {
+      "file": "audio/coach/mobility-dog_to_cobra-5-slow-reps.wav",
+      "text": "Dog to cobra. 5 slow reps.",
+      "transcript": "Dog to cobra. 5 slow reps.",
+      "seconds": 2.8
+    },
+    "30 minutes. Done whenever you like.": {
+      "file": "audio/coach/easy-done-30.wav",
+      "text": "30 minutes. Done whenever you like.",
+      "transcript": "30 minutes. Done whenever you like.",
+      "seconds": 2.45
+    },
+    "Easy pace. 30 minutes.": {
+      "file": "audio/coach/easy-start-30.wav",
+      "text": "Easy pace. 30 minutes.",
+      "transcript": "Easy pace. 30 minutes.",
+      "seconds": 5.55
+    },
+    "Easy pace. 40 minutes.": {
+      "file": "audio/coach/easy-start-40.wav",
+      "text": "Easy pace. 40 minutes.",
+      "transcript": "Easy pace. 40 minutes.",
+      "seconds": 2.5
+    },
+    "40 minutes. Done whenever you like.": {
+      "file": "audio/coach/easy-done-40.wav",
+      "text": "40 minutes. Done whenever you like.",
+      "transcript": "40 minutes. Done whenever you like.",
+      "seconds": 3
+    },
+    "45 minutes. Done whenever you like.": {
+      "file": "audio/coach/easy-done-45.wav",
+      "text": "45 minutes. Done whenever you like.",
+      "transcript": "45 minutes. Done whenever you like.",
+      "seconds": 2.45
+    },
+    "Easy pace. 45 minutes.": {
+      "file": "audio/coach/easy-start-45.wav",
+      "text": "Easy pace. 45 minutes.",
+      "transcript": "Easy pace. 45 minutes.",
+      "seconds": 2.3
+    },
+    "Warm up. Ten minutes, easy.": {
+      "file": "audio/coach/interval-warm.wav",
+      "text": "Warm up. Ten minutes, easy.",
+      "transcript": "Warm up. Ten minutes, easy.",
+      "seconds": 2.2
+    },
+    "Hard 1 of 4. Four minutes. Go.": {
+      "file": "audio/coach/interval-hard-1-of-4.wav",
+      "text": "Hard 1 of 4. Four minutes. Go.",
+      "transcript": "Hard 1 of 4. Four minutes. Go.",
+      "seconds": 6.95
+    },
+    "Hard 2 of 4. Four minutes. Go.": {
+      "file": "audio/coach/interval-hard-2-of-4.wav",
+      "text": "Hard 2 of 4. Four minutes. Go.",
+      "transcript": "Hard 2 of 4. Four minutes. Go.",
+      "seconds": 4.1
+    },
+    "Hard 3 of 4. Four minutes. Go.": {
+      "file": "audio/coach/interval-hard-3-of-4.wav",
+      "text": "Hard 3 of 4. Four minutes. Go.",
+      "transcript": "Hard 3 of 4. Four minutes. Go.",
+      "seconds": 3.5
+    },
+    "Hard 4 of 4. Four minutes. Go.": {
+      "file": "audio/coach/interval-hard-4-of-4.wav",
+      "text": "Hard 4 of 4. Four minutes. Go.",
+      "transcript": "Hard 4 of 4. Four minutes. Go.",
+      "seconds": 3.05
+    },
+    "Easy. Three minutes. Breathe.": {
+      "file": "audio/coach/interval-easy.wav",
+      "text": "Easy. Three minutes. Breathe.",
+      "transcript": "Easy. Three minutes. Breathe.",
+      "seconds": 3.05
+    },
+    "One minute.": {
+      "file": "audio/coach/interval-minute.wav",
+      "text": "One minute.",
+      "transcript": "One minute.",
+      "seconds": 1.3
+    },
+    "Cool down. Five minutes, easy.": {
+      "file": "audio/coach/interval-cool.wav",
+      "text": "Cool down. Five minutes, easy.",
+      "transcript": "Cool down. Five minutes, easy.",
+      "seconds": 2.5
+    },
+    "Four by four done. Well done.": {
+      "file": "audio/coach/interval-complete.wav",
+      "text": "Four by four done. Well done.",
+      "transcript": "Four by four done. Well done.",
+      "seconds": 3.5
+    }
+  }
+}
