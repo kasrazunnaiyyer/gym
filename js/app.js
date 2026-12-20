@@ -11,6 +11,7 @@ import * as CH from "./charts.js";
 import * as JOURNEY from "./journey.js";
 import * as RUN from "./runner.js";
 import * as L from "./load.js";
+import { renderSessionTargets } from "./muscle-focus.js";
 import { EXERCISES, GROUPS, METER, ex as exInfo } from "./exercises.js";
 import { SESSIONS, CARDIO, MOBILITY, TRAVEL, CHECKS, PHASES, PROGRAM_VERSION } from "./program.js";
 import { GAP_TIERS, DELOAD } from "./rules.js";
@@ -18,7 +19,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.12.1";
+const APP_VERSION = "1.13.0";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -87,6 +88,7 @@ function render() {
       <p class="muted small" style="margin:0">${esc(String((err && err.message) || err))}</p>
       <div class="session-actions"><button class="btn" data-act="reload">Reload</button>${rec ? `<button class="btn danger" data-act="drop-active">Discard the open session</button>` : ""}</div></div></section>`;
   }
+  const previousStage = $("#app .session")?.dataset;
   $("#app").innerHTML = html;
   JOURNEY.afterRender();
   // Animate in only when the screen changes, not on every redraw of the same one.
@@ -97,7 +99,10 @@ function render() {
     ui.screenKey = key;
     // Inside a session only the step slides in; the top bar stays put.
     const first = (sameRun && $("#app .step")) || $("#app").firstElementChild;
-    if (first) first.classList.add("enter");
+    if (first) {
+      first.dataset.motion = RUN.transitionKind(previousStage, $("#app .session")?.dataset);
+      first.classList.add("enter");
+    }
   }
   $$("#tabs button").forEach((b) => b.setAttribute("aria-current", b.dataset.tab === ui.tab ? "page" : "false"));
   const lv = R.levelFor(R.xpFor(db.records, today()));
@@ -205,7 +210,7 @@ function hero(plan, day) {
     const id = T.session;
     if (id === "TRAVEL") {
       return `<section class="hero"><div class="eyebrow">Today · no gym</div><h1 class="hero-title gradient">Room circuit</h1>
-        <div class="hero-sub"><span>${esc(TRAVEL.focus)}</span><span>${TRAVEL.rounds} rounds</span></div>${rl}
+        ${renderSessionTargets([{ items: TRAVEL.items }])}<div class="hero-sub"><span>${TRAVEL.rounds} rounds</span></div>${rl}
         <button class="start" data-act="start">Start circuit ${SVG.next}</button>
         <details class="session-preview"><summary>${TRAVEL.items.length} exercises <span>View session</span></summary><div class="preview">${TRAVEL.items.map((it) => `<button class="pv" data-act="guide" data-ex="${it.ex}">${thumb(it.ex)}<b>${esc(exInfo(it.ex).short || exInfo(it.ex).name)}</b><span class="pv-sets">${esc(it.reps)}</span></button>`).join("")}</div></details></section>`;
     }
@@ -215,7 +220,7 @@ function hero(plan, day) {
     const setCount = items.reduce((n, it) => n + it.sets, 0);
     return `<section class="hero"><div class="row between"><span class="session-label">Today's session</span><span class="muted small">${p.deload ? "Deload" : esc(PHASES[p.phase] ? PHASES[p.phase].name : "")}</span></div>
       <h2 class="hero-title">${esc(S1.name)}</h2>
-      <p class="hero-focus">${esc(S1.focus)}</p>
+      ${renderSessionTargets(p.blocks)}
       <div class="session-metrics"><div><b>~${p.minutes}<small> min</small></b><span>at your pace</span></div><div><b>${items.length}</b><span>exercises</span></div><div><b>${setCount}</b><span>working sets</span></div></div>
       <button class="start" data-act="start">Start session ${SVG.next}</button>
       <div class="session-route"><span>Warm up</span>${SVG.next}<span>Train</span>${SVG.next}<span>Finish</span></div>

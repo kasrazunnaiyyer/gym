@@ -1,6 +1,6 @@
 // Offline support: the app shell and images are cached, so the gym's poor signal never matters.
 // Bump VERSION with every release; the old cache is dropped when the new worker takes over.
-const VERSION = "gym-1.12.1-202612201530";
+const VERSION = "gym-1.13.0-202612201555";
 const SHELL = [
   "./",
   "index.html",
@@ -28,6 +28,7 @@ const SHELL = [
   "js/charts.js",
   "js/merge.js",
   "js/runner.js",
+  "js/muscle-focus.js",
   "js/ui.js",
   "js/exercises.js",
   "js/program.js",
@@ -63,7 +64,7 @@ async function keep(cache, u) {
     }
   }
 }
-// A few at a time: all at once made phones drop some of them.
+// A few at a time, which is kinder to a weak signal than all at once.
 async function keepAll(cache, files) {
   const todo = [...files];
   await Promise.all(Array.from({ length: 5 }, async () => {

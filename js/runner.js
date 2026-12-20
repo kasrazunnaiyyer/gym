@@ -7,6 +7,7 @@ import * as R from "./rewards.js";
 import * as FX from "./fx.js";
 import * as S from "./store.js";
 import * as L from "./load.js";
+import { renderMuscleFocus } from "./muscle-focus.js";
 import { EXERCISES, ex as exInfo } from "./exercises.js";
 import { SESSIONS, CARDIO, MOBILITY, TRAVEL, WARMUP, WARM_SLOTS, warmSwap, CHECKS } from "./program.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, SVG, plural, shortDate } from "./ui.js";
@@ -189,7 +190,22 @@ function stepOf(rec, ignoreRest = false) {
 export function stepKey(rec) {
   if (!rec || !rec.ui || !rec.plan) return "";
   const s = stepOf(rec);
-  return [s.t, s.i, s.b, s.k, s.idx, s.t === "set" ? `${phaseOf(rec, s.idx)}:${rec.ui.lv?.[s.idx]?.side || 0}` : s.t === "wset" ? rec.ui.warmSides?.[warmKey(s.b, s.i, s.k)] || 0 : ""].join(":");
+  return [s.t, s.i, s.b, s.k, s.idx, sessionMotion(rec).exercise, s.t === "set" ? `${phaseOf(rec, s.idx)}:${rec.ui.lv?.[s.idx]?.side || 0}` : s.t === "wset" ? rec.ui.warmSides?.[warmKey(s.b, s.i, s.k)] || 0 : ""].join(":");
+}
+
+// Stable identity for motion; timers and same-screen edits never trigger a transition.
+export function sessionMotion(rec) {
+  const st = stepOf(rec);
+  const here = st.t === "rest" ? stepOf(rec, true) : st;
+  const exercise = here.t === "warm" ? rec.plan.warmup?.[here.i]?.ex : rec.sets?.[here.idx]?.ex;
+  const side = st.t === "set" ? rec.ui.lv?.[st.idx]?.side || 0 : st.t === "wset" ? rec.ui.warmSides?.[warmKey(st.b, st.i, st.k)] || 0 : 0;
+  return { exercise: exercise || "", stage: st.t === "set" ? phaseOf(rec, st.idx) : st.t, side: String(side) };
+}
+
+export function transitionKind(before, after) {
+  if (before?.exercise && after?.exercise && before.exercise !== after.exercise) return "exercise";
+  if (before?.exercise && before.exercise === after?.exercise && before.stage === after.stage && before.side !== after.side) return "side";
+  return "step";
 }
 
 function exerciseStarted(rec, bi, ii) {
@@ -244,7 +260,8 @@ export function renderSession(rec) {
   else body = endStep(rec);
   const counted = rec.sets.filter((s) => s.done || !p.blocks[s.b].optional || (u.opt || {})[s.b] === "do");
   const done = counted.filter((s) => s.done).length;
-  return `<section class="screen session" data-session-step="${st.t}">
+  const motion = sessionMotion(rec);
+  return `<section class="screen session" data-session-step="${st.t}" data-exercise="${esc(motion.exercise)}" data-stage="${motion.stage}" data-side="${motion.side}">
     <div class="sbar">
       <div class="row between">
         <button class="icon-btn" data-act="session-menu" aria-label="Stop or finish">${SVG.close}</button>
@@ -586,14 +603,15 @@ function liveStep(rec, st) {
   const sideName = sideNames(s.ex)[side];
   const goal = circuit ? it.repsText : fmtSet(s.ex, s.w, s.r, uOf(s.ex));
   const cue = (E1.cues || [])[0];
+  const focus = renderMuscleFocus(s.ex, side);
   return `<div class="stepwrap live-step${E1.perSide ? " has-sides" : ""}${E1.unit === "sec" ? " timed-set" : " rep-set"}">
     <div class="session-set-label center">${esc(label)}</div>
     <h1 class="ex-name center">${esc(it.name)}</h1>
     ${E1.perSide ? `<h2 class="side-title">${sideName}</h2><p class="side-note">Side ${side + 1} of 2 · ${side ? `${sideNames(s.ex)[0]} complete` : `${sideNames(s.ex)[1]} next`}</p>` : ""}
     ${E1.unit === "sec" ? `<div class="bigring gold" id="setRing"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="45"/><circle class="prog" id="setProg" cx="50" cy="50" r="45" stroke-dasharray="282.7" stroke-dashoffset="${282.7 * (1 - setRingPct(s, it, sec))}"/></svg>
       <div class="inner"><b id="setT" data-idx="${st.idx}">${mmss(sec)}</b><span>${esc(goal)}</span></div></div>` : `${circuit ? `<div class="session-dose-text">${esc(goal)}</div>` : sessionDose(s.ex, s.w, s.r)}<div class="elapsed-set"><span>Time${E1.perSide ? " this side" : ""}</span><b id="setT" data-idx="${st.idx}">${mmss(sec)}</b></div>`}
+    ${focus || (cue ? `<p class="cue">${esc(cue)}</p>` : "")}
     <button class="start cyan" data-act="${E1.perSide && !side ? "set-side" : "set-stop"}" data-idx="${st.idx}">${E1.perSide ? `${sideName} done · ${side ? "log" : "switch"}` : "Set done · log it"}</button>
-    ${cue ? `<p class="cue">${esc(cue)}</p>` : ""}
     <button class="btn quiet block small" data-act="${E1.perSide && side ? "set-side-back" : "set-cancel"}" data-idx="${st.idx}">${E1.perSide && side ? "Back to left side" : "Not started yet"}</button>
   </div>`;
 }
