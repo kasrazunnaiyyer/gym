@@ -9,6 +9,7 @@ import * as F from "./track.js";
 import * as PICS from "./pics.js";
 import * as CH from "./charts.js";
 import * as JOURNEY from "./journey.js";
+import * as ADJUST from "./adjustments.js";
 import * as RUN from "./runner.js";
 import * as L from "./load.js";
 import { renderSessionTargets } from "./muscle-focus.js";
@@ -20,7 +21,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.14.0";
+const APP_VERSION = "1.15.0";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -59,6 +60,7 @@ RUN.init({
   readiness: () => JOURNEY.openSoreness(today()),
 });
 JOURNEY.init({ get db() { return db; }, today, settings, setSettings, render });
+ADJUST.init({ get db() { return db; }, today, settings, render });
 const SD = () => E.settingsWithDefaults(settings());
 const UNIT = () => SD().unit;
 // Body weight reads like a scale: tenths of a kg, half pounds.
@@ -148,7 +150,7 @@ function dayText(d) {
             : d.type === "OTHER"
               ? "Sport"
               : "Rest";
-  const status = d.status === "done" ? ", done" : d.status === "past" ? ", nothing logged" : "";
+  const status = d.status === "done" ? ", done" : d.status === "past" ? ADJUST.extrasFor(db.records, d.date).length ? ", extra work logged" : ", nothing logged" : "";
   return `${when}: ${what}${status}`;
 }
 
@@ -173,6 +175,7 @@ function renderToday() {
     <div class="today-grid"><div class="today-main">
     ${hero(plan, day)}
     ${changeRow(plan, day)}
+    ${ADJUST.renderExtras(t)}
     ${neckCard(plan)}
     ${aerobicCard(plan)}
     ${plan.deload && plan.deload.deload ? checksCard(plan) : ""}
@@ -223,7 +226,7 @@ function hero(plan, day) {
     const setCount = items.reduce((n, it) => n + it.sets, 0);
     return `<section class="hero"><div class="row between"><span class="session-label">Today's session</span><span class="muted small">${p.deload ? "Deload" : esc(PHASES[p.phase] ? PHASES[p.phase].name : "")}</span></div>
       <h2 class="hero-title">${esc(S1.name)}</h2>
-      ${p.recovery || plan.recovery?.pain.length ? `<p class="plan-adjustment">${esc(T.reasons[0] || "Today's work is reduced to match your recovery. Leave the requested reps in reserve.")}</p>` : ""}
+      ${plan.intensityRequest ? `<p class="${plan.warning ? "plan-warning" : "plan-adjustment"}">${esc(plan.warning || plan.intensityRequest.message)}</p>` : p.recovery || plan.recovery?.pain.length ? `<p class="plan-adjustment">${esc(T.reasons[0] || "Today's work is reduced to match your recovery. Leave the requested reps in reserve.")}</p>` : ""}
       ${renderSessionTargets(p.blocks)}
       <div class="session-metrics"><div><b>~${p.minutes}<small> min</small></b><span>at your pace</span></div><div><b>${items.length}</b><span>exercises</span></div><div><b>${setCount}</b><span>working sets</span></div></div>
       <button class="start" data-act="start">Start session ${SVG.next}</button>
@@ -270,6 +273,8 @@ function previewRows(p) {
 function changeOptions(plan, day) {
   const T = plan.today;
   const o = [];
+  if (T.type !== "DONE") o.push(["hard", "Hard gym day", "Request progressive lifting. Preview the workout and any recovery limits first."]);
+  o.push(["extra-work", "Record extra exercises", "Add sets you already did, including work outside the plan."]);
   if (day.choice || day.shortSleep) o.push(["plan", "Back to the plan", "Undo today's change."]);
   if (T.type === "PRE") o.push(["lift", "Start today instead", "Do the first light session now."]);
   else if (T.type === "LIFT") {
@@ -338,6 +343,29 @@ function changeSheet() {
       altAction(b.dataset.alt);
     }),
   );
+}
+
+function hardDaySheet() {
+  const t = today();
+  const proposed = E.planToday(db.records, t, settings(), { ...(db.days[t] || {}), choice: "hard" });
+  const request = proposed.intensityRequest;
+  const T = proposed.today;
+  const name = T.type === "LIFT" ? SESSIONS[T.session]?.name || "Gym session" : T.type === "EASY" ? "Easy movement" : T.type === "DONE" ? "Today's session is already recorded" : "Recovery day";
+  const p = T.type === "LIFT" && T.session !== "TRAVEL" ? E.prescribe(T.session, db.records, { todayISO: t, phase: proposed.phase, ramp: proposed.ramp, deload: proposed.deload?.deload, settings: settings(), recovery: proposed.recovery }) : null;
+  const reasons = [...new Set(request?.reasons || T.reasons || [])];
+  openSheet(`<div class="guide"><div class="eyebrow">Adjust today</div><h2>Hard gym day</h2>
+    <p>${esc(request?.message || "Your request still follows today's recovery limits.")}</p>
+    <div class="plan-adjustment"><b>${esc(name)}</b>${p ? `<p>${p.plannedSets} sets · about ${p.minutes} min · leave ${esc(p.rirText)} reps in reserve</p>` : ""}</div>
+    ${!proposed.recovery.checked ? '<p class="muted small">Complete your readiness check before starting. The workout may change with your answers.</p>' : ""}
+    ${reasons.length ? `<ul class="reasons">${reasons.map(r => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}
+    ${p ? `<div class="preview">${previewRows(p)}</div>` : ""}
+    ${T.type !== "DONE" ? `<button class="btn primary block" id="apply-hard-day">${request?.status === "accepted" ? "Use this gym plan" : request?.status === "pending" ? "Save request" : "Use the recommended alternative"}</button>` : ""}
+    <button class="btn block" data-close>Keep current plan</button></div>`);
+  $("#apply-hard-day")?.addEventListener("click", () => {
+    S.setDay(db, t, { choice: "hard" });
+    closeSheet(); render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  });
 }
 
 const METER_LABEL = { hams: "Hams, glutes", back: "Lats, back" };
@@ -520,7 +548,7 @@ function peekDay(iso) {
     const bits = [r.minutes ? `${r.minutes} min` : "", r.sets && r.sets.length ? plural(r.sets.filter((x) => !x.warm).length, "set") : "", r.prs && r.prs.length ? plural(r.prs.length, "PR") : "", r.unlogged ? "added afterwards" : ""].filter(Boolean);
     body = `${head(`${when} · done`, what, bits.join(" · "))}${lines.length ? `<div class="preview">${lines.join("")}</div>` : ""}`;
   } else if (iso < t) {
-    body = `${head(when, "Nothing logged", "No session was recorded that day.")}`;
+    body = ADJUST.extrasFor(db.records, iso).length ? head(when, "Extra work recorded", "No guided session was recorded that day. Your extra sets are below.") : head(when, "Nothing logged", "No session was recorded that day.");
   } else {
     const p = iso === t ? { ...(ui.plan || E.planToday(db.records, t, settings(), db.days[t] || {})).today, phase: (ui.plan || {}).phase, deload: ui.plan && ui.plan.deload && ui.plan.deload.deload, ramp: ui.plan && ui.plan.ramp } : projection().find((d) => d.date === iso);
     if (!p) body = head(when, "Too far ahead", "The plan looks five weeks ahead.");
@@ -538,7 +566,7 @@ function peekDay(iso) {
     else if (p.type === "PRE") body = head(when, "Not started yet", "The program starts with a light first session.");
     else body = head(when, "Rest", "A recovery day. Sleep and protein do the work.");
   }
-  openSheet(`<div class="guide">${body}<button class="btn block" data-close>Close</button></div>`);
+  openSheet(`<div class="guide">${body}${iso <= t ? `${ADJUST.renderExtras(iso)}<button class="btn block" data-act="extra-work" data-date="${esc(iso)}">Record extra exercises</button>` : ""}<button class="btn block" data-close>Close</button></div>`);
   $$("[data-guide]", $("#sheetBody")).forEach((b) => b.addEventListener("click", () => openGuide(b.dataset.guide)));
 }
 
@@ -686,6 +714,8 @@ async function appAct(act, el) {
 function altAction(k) {
   const t = today();
   FX.SFX.tap();
+  if (k === "hard") return hardDaySheet();
+  if (k === "extra-work") return ADJUST.openExtras(t);
   if (k === "plan") S.setDay(db, t, { choice: null, shortSleep: false });
   else if (k === "sleep") S.setDay(db, t, { shortSleep: true });
   else if (["express", "travel", "fullbody", "rest", "lift", "cardio"].includes(k)) S.setDay(db, t, { choice: k });
@@ -773,6 +803,7 @@ function renderFinish() {
     ${f.insight ? `<div class="fact" style="border-left-color:var(--gold);background:rgba(255,200,61,.05)">${esc(f.insight)}</div>` : ""}
     ${f.fact ? `<div class="fact">${esc(f.fact.text)}<small>${esc(f.fact.source)}</small></div>` : ""}
     ${extra}
+    <button class="btn quiet block" data-act="extra-work" data-date="${esc(r.date)}">Record extra exercises</button>
     <button class="start" data-act="finish-close">Back to today</button>
   </section>`;
 }
@@ -1985,6 +2016,7 @@ document.addEventListener("click", async (e) => {
     return;
   }
   const act = el.dataset.act;
+  if (ADJUST.handleClick(el)) return;
   if (await JOURNEY.handleAction(act, el)) return;
   if (await RUN.onAct(act, el)) return;
   if (RUN.onCardioAct(act, el)) return;

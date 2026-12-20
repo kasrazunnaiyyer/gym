@@ -5,6 +5,8 @@ import { dn, isoOf, weekStart, isDone, workingSets, lifts } from "./engine.js";
 import { WEEK_TARGETS } from "./program.js";
 import { EXERCISES } from "./exercises.js";
 
+const supplemental = (r) => !!r.supplemental || r.session === "EXTRA";
+
 // Weight moved in a set: weight × reps. Not for assisted moves (the number is the help, not the
 // load) or timed and distance work (seconds and metres are not reps).
 export function setVolume(s) {
@@ -64,7 +66,7 @@ export const WEEK_RULE = { sessions: 3, lifts: 2, freezeEvery: 6, maxFreezes: 2 
 function weekBuckets(history) {
   const map = new Map();
   for (const r of history) {
-    if (!isDone(r) || !["lift", "cardio", "other", "travel"].includes(r.kind)) continue;
+    if (!isDone(r) || supplemental(r) || !["lift", "cardio", "other", "travel"].includes(r.kind)) continue;
     const w = weekStart(dn(r.date));
     if (!map.has(w)) map.set(w, { sessions: 0, lifts: 0, cardio: 0, days: new Set() });
     const b = map.get(w);
@@ -124,14 +126,15 @@ export function streakState(history, todayISO) {
 export function stats(history, todayISO) {
   const done = history.filter(isDone);
   // Badges count logged sessions; days added as "trained but didn't log" count for weeks and streaks only.
-  const L = done.filter((r) => r.kind === "lift" && !r.unlogged);
-  const sets = L.flatMap(workingSets).concat(done.filter((r) => r.kind === "travel").flatMap(workingSets));
+  const actualLifts = done.filter((r) => r.kind === "lift" && !r.unlogged);
+  const L = actualLifts.filter((r) => !supplemental(r));
+  const sets = actualLifts.flatMap(workingSets).concat(done.filter((r) => r.kind === "travel").flatMap(workingSets));
   const prs = done.reduce((n, r) => n + ((r.prs && r.prs.length) || 0), 0);
-  const volume = L.flatMap(workingSets).reduce((v, s) => v + setVolume(s), 0);
+  const volume = actualLifts.flatMap(workingSets).reduce((v, s) => v + setVolume(s), 0);
   const intervals = done.filter((r) => r.kind === "cardio" && r.mode === "intervals").length;
   const mobility = done.filter((r) => r.kind === "mobility").length;
   const checks = done.filter((r) => r.kind === "check").length;
-  const pull = L.flatMap(workingSets).filter((s) => s.ex === "pull_up" && (s.w || 0) === 0);
+  const pull = actualLifts.flatMap(workingSets).filter((s) => s.ex === "pull_up" && (s.w || 0) === 0);
   const maxFreePull = Math.max(0, ...pull.map((s) => s.r || 0));
   const early = L.filter((r) => r.start && new Date(r.start).getHours() < 8).length;
   // Comebacks: a lift after at least 14 days without one.
@@ -144,7 +147,7 @@ export function stats(history, todayISO) {
   for (const b of weeks.values()) if ((b.lifts >= 4 && b.cardio >= 2) || (b.lifts >= 3 && b.cardio >= 3)) fullWeeks++;
   // Months with at least 8 training sessions.
   const months = new Map();
-  for (const r of done) if (["lift", "cardio", "other", "travel"].includes(r.kind)) months.set(r.date.slice(0, 7), (months.get(r.date.slice(0, 7)) || 0) + 1);
+  for (const r of done) if (!supplemental(r) && ["lift", "cardio", "other", "travel"].includes(r.kind)) months.set(r.date.slice(0, 7), (months.get(r.date.slice(0, 7)) || 0) + 1);
   const goodMonths = [...months.values()].filter((n) => n >= 8).length;
   const streak = streakState(history, todayISO);
   return {
@@ -215,7 +218,7 @@ export function dayKind(firsts) {
 // About one training session in eight is a lucky one: its XP doubles. The draw comes from the
 // record's id, so it never changes and needs no extra state.
 export function lucky(rec) {
-  if (!rec || !["lift", "travel", "cardio"].includes(rec.kind) || rec.unlogged) return false;
+  if (!rec || supplemental(rec) || !["lift", "travel", "cardio"].includes(rec.kind) || rec.unlogged) return false;
   let h = 2166136261;
   for (const c of String(rec.id)) {
     h ^= c.charCodeAt(0);
@@ -226,6 +229,7 @@ export function lucky(rec) {
 
 export function recordXP(r) {
   let xp = 0;
+  if (supplemental(r)) return workingSets(r).length * XP.set;
   if (r.unlogged) return 20;
   if (r.kind === "lift") xp = (r.session === "EXPRESS" ? XP.express : XP.lift) + workingSets(r).length * XP.set;
   else if (r.kind === "travel") xp = XP.travel + workingSets(r).length * 2;

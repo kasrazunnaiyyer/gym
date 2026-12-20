@@ -246,7 +246,17 @@ function planOf(r, exId) {
   return { w: p && isNum(p.w) ? Number(p.w) : null, rng: p && Array.isArray(p.reps) ? p.reps : null, sets: p?.sets || null };
 }
 
-const byTime = (a, b) => (a.date === b.date ? String(a.start || "").localeCompare(String(b.start || "")) : a.date < b.date ? -1 : 1);
+const supplemental = (r) => !!r.supplemental || r.session === "EXTRA";
+// Extra work is reported after the day's session. Its entry time is not a workout start,
+// and later edits must not move it ahead of work that was logged afterward.
+const byTime = (a, b) => {
+  if (a.date !== b.date) return a.date < b.date ? -1 : 1;
+  const extraA = supplemental(a), extraB = supplemental(b);
+  if (extraA !== extraB) return Number(extraA) - Number(extraB);
+  const timeA = extraA ? a.loggedAt : a.start;
+  const timeB = extraB ? b.loggedAt : b.start;
+  return String(timeA || "").localeCompare(String(timeB || "")) || String(a.id || "").localeCompare(String(b.id || ""));
+};
 
 // Newest first. Gym sessions only: the room circuit's bodyweight moves are not "last time".
 export function exerciseHistory(history, exId, beforeISO = "9999-12-31") {
@@ -254,7 +264,7 @@ export function exerciseHistory(history, exId, beforeISO = "9999-12-31") {
     .filter((r) => r && r.status === "done" && r.kind === "lift" && r.date < beforeISO)
     .sort(byTime)
     .reverse()
-    .map((r) => ({ date: r.date, id: r.id, test: r.session === "TEST", rirPlan: parseInt(r.rir, 10), deload: !!r.deload, recovery: !!r.recovery || !!(r.planned || []).find(p => p.ex === exId)?.hold, ramp: !!r.ramp, rampTier: (r.ramp && r.ramp.tier) || null, plan: planOf(r, exId), sets: (r.sets || []).filter((s) => s && s.done && !s.warm && s.ex === exId) }))
+    .map((r) => ({ date: r.date, id: r.id, supplemental: supplemental(r), test: r.session === "TEST", rirPlan: parseInt(r.rir, 10), deload: !!r.deload, recovery: !!r.recovery || !!(r.planned || []).find(p => p.ex === exId)?.hold, ramp: !!r.ramp, rampTier: (r.ramp && r.ramp.tier) || null, plan: supplemental(r) ? { w: null, rng: null, sets: null } : planOf(r, exId), sets: (r.sets || []).filter((s) => s && s.done && !s.warm && s.ex === exId) }))
     .filter((x) => x.sets.length);
 }
 
@@ -407,7 +417,9 @@ export function likeFactor(exId, history, S, beforeISO) {
     if (id === exId || PATTERN[E.group] !== want || !WEIGHT_LOADS.has(E.load) || (E.unit || "reps") !== "reps") continue;
     const last = exerciseHistory(history, id, beforeISO).find((p) => !p.deload);
     if (!last) continue;
-    const cap = Math.max(...last.sets.filter((s) => s.r > 0).map((s) => capacityOf(effective(E, s.w, S), s.r, isNum(s.rir) ? Number(s.rir) : last.test ? 0 : Number.isFinite(last.rirPlan) ? last.rirPlan : 2)));
+    // An unplanned set with unknown effort records work done, not spare capacity on a new move.
+    const evidence = last.sets.filter((s) => s.r > 0 && (!last.supplemental || isNum(s.rir)));
+    const cap = Math.max(...evidence.map((s) => capacityOf(effective(E, s.w, S), s.r, isNum(s.rir) ? leftOf(s, 0) : last.test ? 0 : Number.isFinite(last.rirPlan) ? last.rirPlan : 2)));
     const base = E.load === "assist" ? S.bodyweight * (1 - START[id]) : S.bodyweight * START[id];
     if (cap > 0 && base > 0) rows.push({ id, r: loadFor(cap, 15, 2) / base, same: E.group === exInfo(exId).group, at: last.date });
   }
@@ -479,7 +491,7 @@ const loadTiers = GAP_TIERS.filter((t) => t.load[0] < 1);
 // The hardest break in lifting with lighter loads after it (two weeks or more, rules.js) that
 // began on or after `sinceISO` and ended before today: its tier, or null.
 function breakSince(history, sinceISO, todayISO) {
-  const days = [...new Set((history || []).filter((r) => r && r.status === "done" && r.kind === "lift" && r.date < todayISO).map((r) => r.date))].sort();
+  const days = [...new Set((history || []).filter((r) => r && r.status === "done" && r.kind === "lift" && !supplemental(r) && r.date < todayISO).map((r) => r.date))].sort();
   let best = null;
   for (let i = 1; i < days.length; i++) {
     if (days[i] <= sinceISO) continue;
@@ -574,7 +586,7 @@ export function recommend(exId, history, rng, ctx) {
   if (!weighted || !step) {
     const known = last.sets.every(s => isNum(s.rir));
     const hard = last.sets.some(s => isNum(s.rir) && Number(s.rir) < rir);
-    if (ctx.hold || !known || hard) return out({ w: Wn, reps: Math.max(lo, Math.min(hi, (lastReps[0] || lo) - (hard ? 2 : 0))), basis: "repeat", why: "Keep the movement controlled and leave the requested reps in reserve. Record effort before progressing." });
+    if (ctx.hold || last.supplemental || !known || hard) return out({ w: Wn, reps: Math.max(lo, Math.min(hi, (lastReps[0] || lo) - (hard ? 2 : 0))), basis: "repeat", why: "Keep the movement controlled and leave the requested reps in reserve. Complete the prescribed sets and record effort before progressing." });
     const allTop = lastReps.every((r) => r >= hi);
     return out({ w: Wn, reps: allTop ? hi : Math.min(hi, (lastReps[0] || lo) + 1), perSet: lastReps.map((r) => Math.min(hi, r + 1)), basis: allTop ? "top" : "repeat", why: allTop ? WHY.top : WHY.repeat(uw) });
   }
@@ -588,7 +600,7 @@ export function recommend(exId, history, rng, ctx) {
   const easier = (k) => (assist ? v0 + k * step : Math.max(lightV, v0 - k * step));
   const effV = (v) => effective(E, fromU(v, u), S);
   // His own count of reps left after each set when he gave one; else what that session asked for.
-  const left = (s, p) => leftOf(s, Number.isFinite(p.rirPlan) ? p.rirPlan : rir);
+  const left = (s, p) => leftOf(s, p.supplemental ? 0 : Number.isFinite(p.rirPlan) ? p.rirPlan : rir);
   const cap = Math.max(...atW.map((s) => capacityOf(effW, s.r || 0, left(s, last))));
 
   // ---- Test day (Option A, his pick of 2026-12-13) ----
@@ -596,7 +608,7 @@ export function recommend(exId, history, rng, ctx) {
   // (Epley on the reps done plus the reps he had left). Not above +10% of the last effective load.
   if (ctx.test && canHarderW(assist, v0)) {
     // Round toward easier; this estimate is not permission to attempt failure.
-    const target = Math.min(loadFor(cap, P.testReps, 2), effW * (atW.every(s => isNum(s.rir) && Number(s.rir) >= 2) ? 1.1 : 1));
+    const target = Math.min(loadFor(cap, P.testReps, 2), effW * (!last.supplemental && atW.every(s => isNum(s.rir) && Number(s.rir) >= 2) ? 1.1 : 1));
     const v = onGrid(fromEffective(E, target, S));
     const est = Math.round(repsAt(cap, effective(E, fromU(v, u), S), 2) * 10) / 10;
     return out({ w: fromU(v, u), reps: clamp(Math.round(est), lo, hi), est, basis: "test", why: WHY.test(P.testReps) });
@@ -612,7 +624,7 @@ export function recommend(exId, history, rng, ctx) {
     const setTxt = `${wText(exId, best.w, best.u === "lb" ? "lb" : "kg", S)} × ${best.r}`;
     return out({ w: fromU(v, u), reps: clamp(Math.round(est), lo, hi), est: Math.round(est * 10) / 10, basis: "fromTest", from: W, why: WHY.fromTest(last.date, setTxt, mid, rir) });
   }
-  const steady = past.filter((p) => !p.deload && !p.ramp && !p.recovery);
+  const steady = past.filter((p) => !p.deload && !p.ramp && !p.recovery && !p.supplemental);
   const canHarder = !assist || v0 > EPS;
   const jump = canHarder && effW > 0 ? Math.abs(effV(harder(1)) - effW) / effW : 0;
   const big = jump > P.bigJump;
@@ -624,7 +636,7 @@ export function recommend(exId, history, rng, ctx) {
   const estAt = (v) => Math.round(repsAt(cap, effV(v), rir) * 10) / 10;
   const predicted = (v) => clamp(Math.round(estAt(v)), lo, hi);
   const expectedSets = Math.max(2, last.plan.sets || 0);
-  const complete = atW.length >= expectedSets;
+  const complete = !last.supplemental && atW.length >= expectedSets;
   const effortKnown = atW.every(s => isNum(s.rir));
   const effortOK = effortKnown && atW.every(s => Number(s.rir) >= rir);
   const tooHard = atW.some(s => isNum(s.rir) && Number(s.rir) < rir);
@@ -695,7 +707,7 @@ export function recommend(exId, history, rng, ctx) {
   // A later set never asks for less than a normal drop from the first (2 reps a set), up to the
   // bottom of the range: 12 then 7 after a 30-second rest is a short rest, not a 7-rep weight.
   const floorAt = (i) => Math.min(lo, (repsW[0] || 0) - 2 * i);
-  const per = repsW.map((r, i) => Math.max(1, Math.min(need, Math.max(r + (effortOK ? 1 : 0), i ? floorAt(i) : 0))));
+  const per = repsW.map((r, i) => Math.max(1, Math.min(need, Math.max(r + (effortOK && !last.supplemental ? 1 : 0), i ? floorAt(i) : 0))));
   const more = minR >= hi;
   return out({ w: Wn, reps: per[0], perSet: per, basis: more ? "more" : "repeat", why: !complete ? "Repeat this weight across the prescribed sets before progressing." : !effortKnown ? "Repeat this weight and log reps left. Effort is needed before a weight increase." : ADDED_WEIGHT.has(exId) && !W ? WHY.bare(need, uw) : more ? WHY.more(need, uw) : afterJump && minR < lo ? WHY.afterJump(lo, uw) : WHY.repeat(uw) });
 }

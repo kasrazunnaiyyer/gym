@@ -29,7 +29,7 @@ export const completedSets = (r) => (r.sets || []).filter(s => s.done && !s.warm
 // A meaningful dose is required to advance a phase, not just tapping Finish. Forecast records
 // explicitly model the full planned dose; they are never stored as actual training.
 export function qualifyingLift(r) {
-  if (!r || r.kind !== "lift" || r.status !== "done" || r.recovery || r.session === "GYM_LIGHT") return false;
+  if (!r || r.kind !== "lift" || r.status !== "done" || r.supplemental || r.recovery || r.session === "GYM_LIGHT") return false;
   if (r.projected) return true;
   const sets = completedSets(r).filter(s => !s.opt);
   const planned = Number(r.plannedSets) || (r.planned || []).filter(p => !p.optional).reduce((n, p) => n + (p.sets || 0), 0);
@@ -43,7 +43,7 @@ export function clearance(settings, kind, today) {
 }
 
 export function fatigueState(history, today) {
-  const sessions = history.filter(r => r.kind === "lift" && r.status === "done" && !r.projected && !r.deload && !r.recovery && age(today, r.date) >= 0 && age(today, r.date) <= 14).sort((a,b) => a.date.localeCompare(b.date));
+  const sessions = history.filter(r => r.kind === "lift" && r.status === "done" && !r.supplemental && !r.projected && !r.deload && !r.recovery && age(today, r.date) >= 0 && age(today, r.date) <= 14).sort((a,b) => a.date.localeCompare(b.date));
   let bad = 0;
   let failedExercises = 0;
   for (const r of sessions.slice(-3)) {

@@ -37,7 +37,7 @@ const CARDIO_KINDS = new Set(["cardio", "other"]);
 const TRAINING_KINDS = new Set(["lift", "cardio", "other", "travel"]);
 
 export function lifts(history, untilISO = "9999-12-31") {
-  return history.filter((r) => isDone(r) && r.kind === "lift" && r.date <= untilISO).sort(byTime);
+  return history.filter((r) => isDone(r) && r.kind === "lift" && !r.supplemental && r.date <= untilISO).sort(byTime);
 }
 function cardios(history, untilISO = "9999-12-31") {
   return history.filter((r) => isDone(r) && CARDIO_KINDS.has(r.kind) && r.date <= untilISO).sort(byTime);
@@ -273,7 +273,7 @@ export function nextLiftSessions(history, todayISO, phase, count = 4, settings =
 // respecting the limits on consecutive lifting days, preferring the weekly template.
 
 export function dayRecord(history, iso) {
-  const list = history.filter((r) => isDone(r) && r.date === iso && TRAINING_KINDS.has(r.kind));
+  const list = history.filter((r) => isDone(r) && !r.supplemental && r.date === iso && TRAINING_KINDS.has(r.kind));
   if (!list.length) return null;
   const lift = list.find((r) => r.kind === "lift");
   if (lift) return { type: "LIFT", session: lift.session, rec: lift };
@@ -349,7 +349,8 @@ export function planDays(opts) {
 }
 
 // ---------- Today ----------
-// day: today's own choices { shortSleep, choice: 'rest'|'cardio'|'lift'|'express'|'travel'|'fullbody' }
+// "hard" requests normal progressive lifting, subject to every recovery/phase limit.
+// day: today's own choices { shortSleep, choice: 'rest'|'cardio'|'lift'|'hard'|'express'|'travel'|'fullbody' }
 
 export function planToday(history, todayISO, settings = {}, day = {}) {
   const S = settingsWithDefaults(settings);
@@ -408,7 +409,7 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   const cardioNeed = Math.max(0, targets.cardio - cardioDone - (todayRec && REC.aerobicDose(todayRec.rec).equivalent >= 20 ? 1 : 0));
   const tpl = TEMPLATE[Math.max(1, phase)];
   const startDay = todayRec ? t + 1 : t;
-  let choiceForced = { rest: "REST", cardio: "EASY", lift: "LIFT", express: "LIFT", travel: "LIFT", fullbody: "LIFT" }[day.choice] || null;
+  let choiceForced = { rest: "REST", cardio: "EASY", lift: "LIFT", hard: "LIFT", express: "LIFT", travel: "LIFT", fullbody: "LIFT" }[day.choice] || null;
   let substitute = !todayRec ? { express: "EXPRESS", fullbody: "FB", travel: "TRAVEL" }[day.choice] : null;
   const wantsLift = choiceForced === "LIFT";
   const lightRequested = wantsLift && (prevRun >= maxRun || recovery.run > 0 && phase <= 1 || liftsDone >= targets.lifts);
@@ -416,7 +417,9 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   else if (recovery.easyOnly && choiceForced === "LIFT") choiceForced = "EASY";
   else if (lightRequested) {
     substitute = "GYM_LIGHT";
-    reasons.push("Yesterday's muscles get a break. Today uses light work for other areas, with at least four clean reps left; your main lifting rotation stays in place.");
+    reasons.push(prevRun >= maxRun || recovery.run > 0 && phase <= 1
+      ? "Yesterday's muscles get a break. Today uses light work for other areas, with at least four clean reps left; your main lifting rotation stays in place."
+      : "This week's planned lifting dose is complete. An extra visit stays light, with at least four clean reps left; your main lifting rotation stays in place.");
   }
   if (wantsLift && S.thuClosed && wday(t) === CLOSED_DAY && day.choice !== "travel") {
     choiceForced = "EASY";
@@ -462,12 +465,14 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
 
   // Today's card.
   let today;
+  let todayPrescription;
   if (todayRec) today = { type: "DONE", done: todayRec, title: "Done for today" };
   else {
     const p0 = planned[0] && planned[0].date === todayISO ? planned[0] : { type: "REST" };
     today = { type: p0.type, session: p0.session };
     if (today.type === "LIFT" && today.session !== "TRAVEL") {
       const p = prescribe(today.session, history, { todayISO, phase, ramp, deload: del.deload, settings: S, recovery });
+      todayPrescription = p;
       if (!p.plannedSets) { today = { type: recovery.blocked ? "REST" : "EASY" }; reasons.push("Lifting is paused for the areas you reported. Keep any movement comfortable and pain-free."); }
     }
   }
@@ -496,6 +501,36 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
     if (del.deload && today.type === "LIFT") reasons.push("Deload week: half the sets at 3 reps in reserve. Record the three check numbers this week.");
   }
 
+  // Keep the request separate from the result so the UI never labels an adjusted session
+  // "hard" or suggests that a preference overrides the readiness check.
+  let intensityRequest = null;
+  if (day.choice === "hard") {
+    let status = "accepted";
+    let message = "Normal progressive lifting is available. Follow the prescribed sets, loads and reps in reserve.";
+    if (todayRec) {
+      status = "completed";
+      message = "You already trained today. Record any extra work you completed; another hard session is not planned.";
+    } else if (today.type !== "LIFT") {
+      status = "blocked";
+      message = "A hard gym day is not suitable today. Follow the adjusted plan below.";
+    } else {
+      const reducedItems = todayPrescription.blocks.flatMap(b => b.items).filter(i => i.hold);
+      const sore = Object.values(recovery.levels).some(x => Number(x) >= 2);
+      if (today.session === "GYM_LIGHT" || phase === 0 || ramp.active || del.deload || recovery.restricted || recovery.lowEnergy || recovery.pain.length || sore || reducedItems.length) {
+        status = "adjusted";
+        message = "Hard-day request adjusted: today's gym work stays within your current recovery limits.";
+        if (recovery.restricted) reasons.push("An unresolved health restriction is active. Keep the reduced effort and excluded areas until clinician advice is recorded.");
+        if (sore) reasons.push("Sore areas receive less work or are left out; a hard-day request does not restore their usual dose.");
+        if (reducedItems.some(i => REC.exerciseReadiness(i.ex, recovery).recent)) reasons.push("Recently trained muscles keep reduced sets and effort today.");
+      }
+    }
+    if (status === "accepted" && !recovery.checked) {
+      status = "pending";
+      message = "Complete today's readiness check to confirm whether normal progressive lifting is suitable.";
+    }
+    intensityRequest = { requested: "hard", status, message, reasons: [...new Set(reasons)] };
+  }
+
   return {
     date: todayISO,
     phase,
@@ -513,7 +548,10 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
     intervalsOK,
     recovery,
     aerobic,
-    warning: recovery.blocked || (wantsLift && today.type !== "LIFT") ? reasons.join(" ") : null,
+    intensityRequest,
+    warning: intensityRequest && ["adjusted", "blocked"].includes(intensityRequest.status)
+      ? [intensityRequest.message, ...intensityRequest.reasons].join(" ")
+      : recovery.blocked || (wantsLift && !todayRec && today.type !== "LIFT") ? reasons.join(" ") : null,
   };
 }
 

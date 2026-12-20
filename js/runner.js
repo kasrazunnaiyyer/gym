@@ -790,6 +790,7 @@ function overviewSheet(rec) {
     <h2>The whole session</h2>
     <p class="muted small" style="margin:0">Machine taken? Tap another exercise to do it first. The order is not fixed.</p>
     <div class="sheet-list">${rows.join("")}</div>
+    <button class="btn quiet block" data-act="extra-work" data-date="${esc(rec.date)}">Record extra exercises already done</button>
     <button class="btn block" data-close>Back</button>
   </div>`);
   const body = $("#sheetBody");
