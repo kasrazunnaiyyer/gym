@@ -2694,3 +2694,62 @@ body.focus #toast {
   height: 44px;
   font-size: 1.05rem;
 }
+
+/* Food and body (1.6.0) */
+.foodcard {
+  display: grid;
+  gap: 10px;
+}
+.foodadd {
+  min-height: 38px;
+  padding: 0 16px;
+}
+.foodsum {
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+.foodsum b {
+  color: var(--ink);
+  font-size: 1.15rem;
+}
+.foodlist {
+  display: grid;
+}
+.foodrow {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  width: 100%;
+  padding: 10px 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+}
+.foodrow b {
+  color: var(--muted);
+  font-weight: 700;
+  white-space: nowrap;
+}
+.foodtext {
+  width: 100%;
+  height: 52px;
+  padding: 0 14px;
+  border-radius: 14px;
+  border: 1.5px solid #252935;
+  background: #12151e;
+  color: var(--ink);
+  font: inherit;
+  font-size: 1rem;
+}
+.foodtext:focus {
+  outline: none;
+  border-color: var(--gold);
+}
+.foodseg button {
+  font-size: 0.85rem;
+  padding: 0 2px;
+}
