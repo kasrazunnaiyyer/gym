@@ -7,6 +7,7 @@ import * as S from "./store.js";
 import * as CLOUD from "./cloud.js";
 import * as F from "./track.js";
 import * as PICS from "./pics.js";
+import * as CH from "./charts.js";
 import * as RUN from "./runner.js";
 import * as L from "./load.js";
 import { EXERCISES, GROUPS, METER, ex as exInfo } from "./exercises.js";
@@ -16,7 +17,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.7.0";
+const APP_VERSION = "1.8.0";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -540,21 +541,33 @@ async function appAct(act, el) {
       render();
       window.scrollTo({ top: 0 });
       return;
-    case "food-view":
-      ui.foodView = el.dataset.view;
+    case "prog-view":
+      ui.progView = el.dataset.view;
       render();
       window.scrollTo({ top: 0 });
       return;
+    case "body-range":
+      ui.bodyRange = el.dataset.r;
+      return render();
+    case "tape-pick":
+      ui.tapePick = el.dataset.f;
+      return render();
+    case "body-log":
+      return bodyLogSheet();
     case "food-day":
       ui.foodDay = ui.foodDay === "y" ? "t" : "y";
       return render();
     case "food-sec":
       ui.foodSec = el.dataset.sec;
+      ui.foodGroup = null;
+      return render();
+    case "food-grp":
+      ui.foodGroup = el.dataset.grp;
       return render();
     case "food-log":
-      return logFood(el.dataset.sec, Number(el.dataset.i));
+      return logFood(el.dataset.key, el.dataset.sec);
     case "food-size":
-      return logOther(el.dataset.size);
+      return logOther(el.dataset.size, el.dataset.sec);
     case "food-edit":
       return foodEditSheet(el.dataset.id);
     case "measure":
@@ -712,8 +725,12 @@ function insightFor(rec, before) {
 
 const KEY_LIFTS = ["db_shoulder_press", "cable_lateral", "db_lateral", "lat_pulldown", "pull_up", "single_arm_cable_row", "incline_db_press", "chest_press", "chest_supported_row", "hack_squat", "rdl", "bulgarian_split_squat", "leg_press", "incline_db_curl", "preacher_curl", "overhead_rope_ext"];
 
+// Progress has two views: Body (weight, tape, food over time) and Training.
 function renderProgress() {
   const t = today();
+  const view = ui.progView === "training" ? "training" : "body";
+  const top = `<div class="topbar"><div class="seg viewseg"><button class="${view === "body" ? "on" : ""}" data-act="prog-view" data-view="body">Body</button><button class="${view === "training" ? "on" : ""}" data-act="prog-view" data-view="training">Training</button></div><button class="icon-btn" data-act="settings" aria-label="Settings">${SVG.gear}</button></div>`;
+  if (view === "body") return `<section class="screen">${top}${bodyView(t)}</section>`;
   const xp = R.xpFor(db.records, t);
   const lv = R.levelFor(xp);
   const tier = R.tierFor(lv.level);
@@ -722,7 +739,7 @@ function renderProgress() {
   const st = s.streakState;
   const got = new Set(R.earnedBadges(db.records, t));
   return `<section class="screen">
-    <div class="topbar"><div class="eyebrow">Progress</div><button class="icon-btn" data-act="settings" aria-label="Settings">${SVG.gear}</button></div>
+    ${top}
     <div class="card" style="display:grid;gap:12px">
       <div class="row" style="gap:14px"><div class="medal" style="width:64px;height:64px;font-size:1.5rem">${lv.level}</div>
         <div class="grow"><div class="eyebrow">${esc(tier.name)} tier</div><div style="font-family:var(--display);font-size:1.8rem;line-height:1">Level ${lv.level}</div>
@@ -738,7 +755,6 @@ function renderProgress() {
         return `<div class="stat"><b>${v >= 10000 ? Math.round(v / 1000) + "k" : v}</b><span>${U} moved</span></div>`;
       })()}
     </div>
-    ${bodyweightCard(t)}
     ${recordsCard(t)}
     ${heatmap(t)}
     ${checksTable()}
@@ -796,20 +812,6 @@ function recordsCard(t) {
 }
 
 // Body weight: what he tells the app. It sets the first guesses and the assisted pull-ups.
-function bodyweightCard(t) {
-  const S1 = SD();
-  const U = S1.unit;
-  const log = (settings().bwLog || []).filter((x) => x && x.d && x.kg > 0).sort((a, b) => (a.d < b.d ? -1 : 1));
-  const set = !!(settings()._t || {}).bodyweight || log.length;
-  const lastD = log.length ? log[log.length - 1].d : null;
-  return `<button class="card bw-card" data-act="bodyweight">
-    <div><div class="eyebrow">Body weight</div>
-      <div class="bw-num">${set ? esc(bwNum(S1.bodyweight, U)) : "–"}<small> ${U}</small></div>
-      <div class="muted small">${set ? (lastD ? `Updated ${esc(shortDate(lastD, t))}` : "From Settings") : "Tell the app, for the first guesses"} · tap to update</div></div>
-    ${log.length >= 2 ? spark(log.slice(-20).map((x) => x.kg)) : ""}
-  </button>`;
-}
-
 function setBodyweight(kgVal) {
   const t = today();
   const log = (settings().bwLog || []).filter((x) => x && x.d !== t);
@@ -1215,72 +1217,86 @@ function liftOn(iso) {
 }
 const foodDayISO = () => (ui.foodDay === "y" ? E.addDays(today(), -1) : today());
 
-// The Food tab: what was eaten, then the menu as pictures. One tap on a dish logs one plate.
-function foodTile(it, sec, i, n) {
+// The Food tab: what was eaten, then the menu as pictures. One tap logs one plate as printed, and
+// the plate says what it already counts. Fruit, dry fruit and sides can be added to any meal.
+const lowerFirst = (s) => s.slice(0, 1).toLowerCase() + s.slice(1);
+const plateExtras = (it) => (it.inc || []).filter((x) => !x.main).map((x) => lowerFirst(x.name));
+function foodTile(it, sec, n, small) {
   const url = PICS.urlOf(it.pic);
-  return `<button class="foodtile" data-act="food-log" data-sec="${sec}" data-i="${i}" aria-label="${esc(`Log ${it.name}`)}">
-    <span class="ft-pic">${url ? `<img src="${url}" alt="">` : `<span class="ft-none">${esc(it.name.replace(/^[\d\s]+/, "").slice(0, 1).toUpperCase())}</span>`}${n ? `<span class="ft-n">Logged${n > 1 ? ` × ${n}` : ""}</span>` : ""}</span>
-    <b>${esc(it.name)}</b><span class="ft-k">${fmtN(it.kcal)} kcal · ${it.p} g protein${it.note ? ` · ${esc(it.note)}` : ""}</span></button>`;
+  const extras = plateExtras(it);
+  return `<button class="foodtile${small ? " small" : ""}" data-act="food-log" data-sec="${sec}" data-key="${esc(it.key)}" aria-label="${esc(`Log ${it.name}`)}">
+    <span class="ft-pic">${url ? `<img src="${url}" alt="">` : `<span class="ft-none">${esc(it.name.replace(/^[\d\s]+/, "").slice(0, 1).toUpperCase())}</span>`}${n ? `<span class="ft-n">${small ? "" : "Logged"}${n > 1 ? `${small ? "" : " "}× ${n}` : small ? "✓" : ""}</span>` : ""}</span>
+    <b>${esc(it.name)}</b><span class="ft-k">${fmtN(it.kcal)} kcal${small ? "" : ` · ${it.p} g protein`}</span>${extras.length ? `<span class="ft-inc">Includes ${esc(extras.join(", "))}</span>` : ""}</button>`;
 }
 
 function renderFood() {
   const t = today();
-  const view = ui.foodView === "body" ? "body" : "food";
-  const top = `<div class="topbar"><div><div class="eyebrow">Food and body</div><div class="muted small">${esc(E.pretty(t))}</div></div>
-      <div class="seg viewseg"><button class="${view === "food" ? "on" : ""}" data-act="food-view" data-view="food">Food</button><button class="${view === "body" ? "on" : ""}" data-act="food-view" data-view="body">Body</button></div></div>`;
-  if (view === "body") return `<section class="screen">${top}${bodyView(t)}</section>`;
+  const top = `<div class="topbar"><div><div class="eyebrow">Food</div><div class="muted small">${esc(E.pretty(t))}</div></div></div>`;
   const iso = foodDayISO();
   const menu = F.menuOf(settings());
   const sec = menu ? ui.foodSec || F.sectionAt(new Date().getHours()) : "extra";
   const list = F.entries(db.records, iso);
   const tot = F.totals(list);
   const tg = F.target(menu, liftOn(iso));
-  const picOf = new Map();
-  if (menu) for (const [id] of F.SECTIONS) for (const it of menu[id] || []) picOf.set(it.key, it.pic);
+  const byKey = F.itemsByKey(menu);
   const nums = `<div class="foodnums"><div><b>${fmtN(tot.kcal)}</b><span>${tg ? `of ${fmtN(tg.kcal)} ` : ""}kcal</span></div><div><b>${tot.p}</b><span>${tg && tg.p ? `of ${tg.p} ` : ""}g protein</span></div></div>`;
   const bar = tg ? `<div class="xpbar"><i style="width:${Math.min(100, Math.round((tot.kcal / tg.kcal) * 100))}%"></i></div>` : "";
-  const rows = list
-    .map((r) => {
-      const url = PICS.urlOf(picOf.get(r.key));
-      return `<button class="foodrow" data-act="food-edit" data-id="${esc(r.id)}"><span class="fr-pic">${url ? `<img src="${url}" alt="">` : ""}</span><span class="fr-name">${esc(r.name)}${(r.qty || 1) !== 1 ? ` × ${F.qtyText(r.qty)}` : ""}</span><b>${r.rough ? "about " : ""}${fmtN(F.kcalOf(r))}</b></button>`;
-    })
-    .join("");
+  // What was eaten, meal by meal.
+  const row = (r) => {
+    const hit = byKey.get(r.key);
+    const url = PICS.urlOf(hit && hit.item.pic);
+    const sub = F.plateText(r, menu);
+    return `<button class="foodrow" data-act="food-edit" data-id="${esc(r.id)}"><span class="fr-pic">${url ? `<img src="${url}" alt="">` : ""}</span><span class="fr-name">${esc(r.name)}${(r.qty || 1) !== 1 ? ` × ${F.qtyText(r.qty)}` : ""}${sub ? `<small>${esc(sub)}</small>` : ""}</span><b>${r.rough ? "about " : ""}${fmtN(F.kcalOf(r))}</b></button>`;
+  };
+  const rows = F.SECTIONS.map(([id, label]) => {
+    const mine = list.filter((r) => (F.SECTIONS.some(([s]) => s === r.meal) ? r.meal : "extra") === id);
+    return mine.length ? `<div class="fr-head"><span>${label}</span><span>${fmtN(F.totals(mine).kcal)}</span></div>${mine.map(row).join("")}` : "";
+  }).join("");
   const counts = new Map();
   for (const r of list) if (r.key) counts.set(r.key, (counts.get(r.key) || 0) + 1);
-  const items = (menu && menu[sec]) || [];
-  const other =
-    sec === "extra"
-      ? `<div class="card" style="display:grid;gap:10px"><span class="eyebrow">Something else</span>
+  // Inside a meal: its dishes, then what can be added to it.
+  const dishes = F.dishesOf(menu, sec);
+  const groups = F.groupsOf(menu);
+  const chips = [...(dishes.length ? [["dishes", "Dishes"]] : []), ...groups.map((g) => [g.id, g.label]), ["other", "Other"]];
+  const grp = chips.some(([id]) => id === ui.foodGroup) ? ui.foodGroup : chips[0][0];
+  const group = groups.find((g) => g.id === grp);
+  const hint = !menu ? "" : grp === "dishes" ? (menu.hints || {})[sec] : ((menu.addHints || {})[sec] || {})[grp];
+  const body =
+    grp === "other"
+      ? `<div class="card" style="display:grid;gap:10px"><span class="eyebrow">Not on the menu, or eaten out</span>
       <input id="fText" class="foodtext" autocomplete="off" enterkeyhint="done" placeholder="What was it? Half plate biryani" aria-label="What was it" value="${esc(ui.foodText || "")}">
       <div class="muted small">Type or dictate it, then tap its size.</div>
-      <div class="sizes">${F.SIZES.map((z) => `<button class="btn" data-act="food-size" data-size="${z.id}"><span>${z.short}</span><small>about ${fmtN(z.kcal)}</small></button>`).join("")}</div></div>`
-      : "";
+      <div class="sizes">${F.SIZES.map((z) => `<button class="btn" data-act="food-size" data-sec="${sec}" data-size="${z.id}"><span>${z.short}</span><small>about ${fmtN(z.kcal)}</small></button>`).join("")}</div></div>`
+      : grp === "dishes"
+        ? `<div class="foodgrid">${dishes.map((it) => foodTile(it, sec, counts.get(it.key) || 0, false)).join("")}</div>`
+        : `<div class="foodgrid three">${group.items.map((it) => foodTile(it, sec, counts.get(it.key) || 0, true)).join("")}</div>`;
   return `<section class="screen">${top}
     <div class="card foodcard"><div class="row between"><span class="eyebrow">${iso === t ? "Eaten today" : "Eaten yesterday"}</span><button class="btn quiet small" style="min-height:30px;padding:0" data-act="food-day">${iso === t ? "Yesterday ›" : "‹ Back to today"}</button></div>
       ${nums}${bar}${list.length ? `<div class="foodlist">${rows}</div>` : `<div class="muted small">Nothing logged yet. Tap a dish below.</div>`}</div>
     ${menu ? `<div class="seg foodseg">${F.SECTIONS.map(([id, label]) => `<button class="${id === sec ? "on" : ""}" data-act="food-sec" data-sec="${id}">${label}</button>`).join("")}</div>` : ""}
-    ${menu && menu.hints && menu.hints[sec] ? `<p class="muted small" style="margin:0 4px">${esc(menu.hints[sec])}</p>` : ""}
-    ${other}
-    ${items.length ? `<div class="foodgrid">${items.map((it, i) => foodTile(it, sec, i, counts.get(it.key) || 0)).join("")}</div>` : ""}
+    ${chips.length > 1 ? `<div class="chips">${chips.map(([id, label]) => `<button class="${id === grp ? "on" : ""}" data-act="food-grp" data-grp="${id}">${esc(label)}</button>`).join("")}</div>` : ""}
+    ${hint ? `<p class="muted small" style="margin:0 4px">${esc(hint)}</p>` : ""}
+    ${body}
     ${!menu ? `<p class="muted small" style="margin:0 4px">Your menu shows here once you are signed in (Settings, "Sign in to sync").</p>` : ""}
   </section>`;
 }
 
-function saveFood(rec) {
+function saveFood(rec, note) {
   S.upsert(db, rec);
   FX.SFX.tap();
   render();
-  toast(`Logged: ${rec.name}`, "Undo", () => {
+  toast(`Logged: ${rec.name}${note || ""}`, "Undo", () => {
     S.removeRecord(db, rec.id);
     render();
   });
 }
-function logFood(sec, i) {
-  const menu = F.menuOf(settings());
-  const it = menu && menu[sec] && menu[sec][i];
-  if (it) saveFood(F.fromMenu(it, sec, foodDayISO(), S.nowISO(), S.newId("f")));
+function logFood(key, sec) {
+  const hit = F.itemsByKey(F.menuOf(settings())).get(key);
+  if (!hit) return;
+  const extras = plateExtras(hit.item);
+  saveFood(F.fromMenu(hit.item, sec || hit.sec, foodDayISO(), S.nowISO(), S.newId("f")), extras.length ? (extras.length < 3 ? `, ${extras.join(" and ")} included` : ", the whole plate") : "");
 }
-function logOther(size) {
+function logOther(size, sec) {
   const inp = $("#fText");
   const text = ((inp && inp.value) || ui.foodText || "").trim();
   if (!text) {
@@ -1288,7 +1304,7 @@ function logOther(size) {
     return toast("Type what it was first.");
   }
   ui.foodText = "";
-  saveFood(F.fromText(text, size, foodDayISO(), S.nowISO(), S.newId("f")));
+  saveFood(F.fromText(text, size, foodDayISO(), S.nowISO(), S.newId("f"), sec || "extra"));
 }
 
 // The dishes' pictures come from the signed-in account's private store, once, and stay on the phone.
@@ -1306,13 +1322,21 @@ function syncPics() {
 function foodEditSheet(id) {
   const r = db.records.find((x) => x.id === id && x.kind === "food");
   if (!r) return;
+  const menu = F.menuOf(settings());
+  const parts = F.partsOf(r, menu);
   const line = () => `${r.rough ? "About " : ""}${fmtN(F.kcalOf(r))} kcal · ${F.proteinOf(r)} g protein`;
   const pick =
     r.rough && r.size
       ? `<div><h4>Size</h4><div class="seg foodseg">${F.SIZES.map((z) => `<button class="${r.size === z.id ? "on" : ""}" data-fz="${z.id}">${z.short}</button>`).join("")}</div></div>`
       : `<div><h4>How much</h4><div class="seg">${F.QTY.map((q) => `<button class="${(r.qty || 1) === q ? "on" : ""}" data-fq="${q}">${F.qtyText(q)}</button>`).join("")}</div></div>`;
+  const plate =
+    parts.length > 1
+      ? `<div><h4>On this plate</h4><p class="muted small" style="margin:0 0 8px">All of it is counted. Tap off anything you did not eat.</p><div class="parts">${parts
+          .map((x) => `<button class="partrow${(r.off || []).includes(x.id) ? "" : " on"}" data-fp="${esc(x.id)}"><i></i><span>${esc(x.name)}</span><small>${fmtN(x.kcal)} kcal</small></button>`)
+          .join("")}</div></div>`
+      : "";
   openSheet(
-    `<div class="guide"><div class="eyebrow">${esc(E.pretty(r.date))}</div><h2>${esc(r.name)}</h2><p class="muted" style="margin:0" id="fLine">${line()}</p>${pick}
+    `<div class="guide"><div class="eyebrow">${esc(E.pretty(r.date))}</div><h2>${esc(r.name)}</h2><p class="muted" style="margin:0" id="fLine">${line()}</p>${plate}${pick}
     <div class="session-actions"><button class="btn danger" data-fdel>Delete</button><button class="btn gold" data-close>Done</button></div></div>`,
     () => render(),
   );
@@ -1328,6 +1352,15 @@ function foodEditSheet(id) {
       FX.SFX.tap();
     }),
   );
+  $$("[data-fp]", body).forEach((b) =>
+    b.addEventListener("click", () => {
+      F.togglePart(r, b.dataset.fp, menu);
+      S.upsert(db, r);
+      b.classList.toggle("on", !(r.off || []).includes(b.dataset.fp));
+      $("#fLine", body).textContent = line();
+      FX.SFX.tap();
+    }),
+  );
   $("[data-fdel]", body).addEventListener("click", () => {
     S.removeRecord(db, r.id);
     closeSheet();
@@ -1335,74 +1368,224 @@ function foodEditSheet(id) {
   });
 }
 
-// The Body view of the Food tab: weight over time and the tape. Height is asked once; body fat is the US Navy tape method.
+// ---------- Progress: Body ----------
+// Weight, body fat, the tape and food over time. The plan's numbers (the date the count starts, the
+// weight path, the body-fat and waist goals) come from the synced log, settings.bodyPlan.
+const isoDay = (n) => new Date(n * 864e5).toISOString().slice(0, 10);
+const signed = (x, dec = 1) => {
+  const r = Number(x.toFixed(dec));
+  return `${r > 0 ? "+" : r < 0 ? "−" : ""}${Math.abs(r)}`;
+};
+const chartKey = (cls, text) => `<span class="ckey"><i class="${cls}"></i>${esc(text)}</span>`;
+
 function bodyView(t) {
-  const U = SD().unit;
-  const log = (settings().bwLog || []).filter((x) => x && x.d && x.kg > 0).sort((a, b) => (a.d < b.d ? 1 : -1));
-  const tape = F.bodyLog(db.records);
-  const cur = F.lastBody(db.records);
-  const H = settings().heightIn;
-  const bf = F.bodyFat(H, cur.neck, cur.waist);
-  const when = (d) => (d === t ? "Today" : shortDate(d, t));
-  const wRows = log.slice(0, 6).map((x) => `<div class="foodrow"><span class="fr-name">${esc(when(x.d))}</span><b>${esc(bwNum(x.kg, U))} ${U}</b></div>`).join("");
-  const tRows = tape
-    .slice(0, 4)
-    .map((r) => {
-      const b = F.bodyFat(H, r.neck, r.waist);
-      return `<div class="foodrow"><span class="fr-name">${esc(when(r.date))} · waist ${r.waist}, neck ${r.neck}</span><b>${b !== null ? `${Math.round(b)}%` : ""}</b></div>`;
-    })
-    .join("");
-  return `${bodyweightCard(t)}
-    ${wRows ? `<div class="card"><span class="eyebrow">Weights</span><div class="foodlist" style="margin-top:8px">${wRows}</div></div>` : ""}
-    <div class="card" style="display:grid;gap:10px"><div class="row between"><span class="eyebrow">Tape</span><button class="btn gold foodadd" data-act="measure">Measure</button></div>
-      ${
-        tape.length
-          ? `<div class="foodnums"><div><b>${bf !== null ? `${Math.round(bf)}%` : "–"}</b><span>body fat, by tape</span></div><div><b>${cur.waist ?? "–"}</b><span>waist, in</span></div></div>
-        <div class="foodlist">${tRows}</div><div class="muted small">Good to about 3 points either way. The change between two measurements is what to read.</div>`
-          : `<div class="muted small">Waist and neck, every week or two, give your body fat.</div>`
-      }</div>`;
+  const U = UNIT();
+  const S1 = settings();
+  const plan = S1.bodyPlan || {};
+  const start = plan.from || null;
+  const recs = db.records;
+  const toU = (p) => p.map((x) => ({ d: x.d, v: L.toU(x.v, U) }));
+  const w = toU(F.weights(S1));
+  const fat = F.fatSeries(recs, S1.heightIn);
+  const cur = F.lastBody(recs);
+  const tape = F.BODY_FIELDS.map((f) => ({ ...f, pts: F.fieldSeries(recs, f.id) }));
+  const when = (d) => (d === t ? "today" : shortDate(d, t));
+  const since = (pts, dec, unit) => {
+    const c = F.change(pts, start);
+    return c ? `${signed(c.diff, dec)}${unit} since ${shortDate(c.first.d, t)}` : pts.length ? `${when(pts[pts.length - 1].d)}` : "not yet";
+  };
+  const lastOf = (p) => (p.length ? p[p.length - 1] : null);
+
+  // One range for every chart here, so the dates line up.
+  const firsts = [w[0], fat[0], ...tape.map((x) => x.pts[0])].filter(Boolean).map((x) => x.d).sort();
+  const td = E.dn(t);
+  const all = firsts.length ? td - E.dn(firsts[0]) : 0;
+  const range = all > 92 ? ui.bodyRange || "q" : "a";
+  const back = { q: 90, y: 365, a: Math.max(all, 14) }[range];
+  const from = isoDay(td - Math.min(back, Math.max(all, 14)));
+  const to = isoDay(td + Math.max(14, Math.round(Math.min(back, Math.max(all, 14)) * 0.15)));
+  const seg =
+    all > 92
+      ? `<div class="seg foodseg">${[["q", "3 months"], ["y", "Year"], ["a", "All"]].map(([id, label]) => `<button class="${range === id ? "on" : ""}" data-act="body-range" data-r="${id}">${label}</button>`).join("")}</div>`
+      : "";
+
+  const tile = (v, unit, label, sub) => `<div class="stat"><b>${v}${v !== "–" && unit ? `<small>${unit}</small>` : ""}</b><span>${label}</span><span class="stat-d">${esc(sub)}</span></div>`;
+  const lw = lastOf(w);
+  const lf = lastOf(fat);
+  const waist = tape.find((x) => x.id === "waist").pts;
+  const tiles = `<div class="stat-trio">${tile(lw ? (Math.round(lw.v * 10) / 10).toString() : "–", U, "weight", since(w, 1, ""))}${tile(lf ? Math.round(lf.v) : "–", "%", "body fat", since(fat, 1, ""))}${tile(cur.waist ?? "–", "in", "waist", since(waist, 2, ""))}</div>`;
+
+  // Weight: each reading, the 7-day average, and the plan's path from his first counted reading.
+  const planW = F.planPath(plan, F.weights(S1)).map((x) => ({ d: x.d, v: L.toU(x.v, U) }));
+  const next = (plan.weights || []).find((x) => x.d > t);
+  const pace = F.pace(F.weights(S1), start, t);
+  let paceLine = "";
+  if (pace !== null) {
+    const per = L.toU(pace, U);
+    const [lo, hi] = plan.pace || [];
+    const down = -pace;
+    const read = !hi ? "" : down > hi + 0.2 ? ", faster than the plan" : down >= lo - 0.05 ? ", on the plan" : down > 0.05 ? ", slower than the plan" : pace > 0.05 ? ", going up" : ", holding";
+    paceLine = `<b>${signed(per, 1)} ${U} a week</b>${read}.`;
+  } else if (w.length) paceLine = "Your weekly pace shows after two weeks of readings.";
+  const nextLine = next ? ` Plan: ${bwNum(next.kg, U)} ${U} by ${esc(CH.dayLabel(next.d))}.` : "";
+  const oldOnly = start && w.length && lastOf(w).d < start;
+  const card = (title, keys, chart, foot) => `<div class="card chartcard"><div class="row between"><span class="eyebrow">${title}</span></div>${keys ? `<div class="ckeys">${keys}</div>` : ""}${chart}${foot ? `<div class="muted small">${foot}</div>` : ""}</div>`;
+  const wCard = w.length
+    ? card(
+        `Weight, ${U}`,
+        `${chartKey("k-raw", "each reading")}${w.length > 1 && !oldOnly ? chartKey("k-line", "7-day average") : ""}${planW.length ? chartKey("k-ref", "the plan") : ""}`,
+        CH.timeChart({ id: "weight", label: "Body weight over time", pts: w, trend: F.average7(w), plan: planW, from, to, counted: start, fmt: (v) => (Math.round(v * 10) / 10).toString(), unit: ` ${U}` }),
+        `${paceLine}${nextLine}${oldOnly && plan.fromNote ? ` ${esc(plan.fromNote)}` : ""}`,
+      )
+    : "";
+
+  // Body fat, and what the weight is made of.
+  const comp = F.composition(S1, recs, start);
+  const cNow = lastOf(comp.list);
+  const kgU = (v) => (Math.round(L.toU(v, U) * 10) / 10).toString();
+  const split = cNow ? `About ${kgU(cNow.fat)} ${U} of fat and ${kgU(cNow.lean)} ${U} of everything else.` : "";
+  const moved = comp.change ? ` Since ${esc(shortDate(comp.change.d, t))}: <b>fat ${signed(L.toU(comp.change.fat, U))}, lean ${signed(L.toU(comp.change.lean, U))} ${U}</b>.` : "";
+  const fCard = fat.length
+    ? card(
+        "Body fat, %",
+        `${chartKey("k-line", "by the tape")}${plan.bf ? chartKey("k-ref", `goal ${plan.bf}%`) : ""}`,
+        CH.timeChart({ id: "fat", label: "Body fat over time", pts: fat, goal: plan.bf ?? null, from, to, counted: start, fmt: (v) => v.toFixed(1), tickFmt: String, unit: "%" }),
+        `${split}${moved} The tape is good to about 3 points either way: read the direction, not one number.`,
+      )
+    : "";
+
+  // The tape: every measure as a row; a tap draws it.
+  const have = tape.filter((x) => x.pts.length);
+  const pick = have.find((x) => x.id === ui.tapePick) || have[0];
+  const shoulders = lastOf(tape.find((x) => x.id === "shoulders").pts);
+  const ratio = shoulders && cur.waist ? (shoulders.v / cur.waist).toFixed(2) : null;
+  const missing = tape.filter((x) => !x.pts.length).map((x) => x.name.toLowerCase());
+  const tCard = have.length
+    ? card(
+        `${esc(pick.name)}, inches`,
+        pick.id === "waist" && plan.waist ? chartKey("k-line", "waist") + chartKey("k-ref", `goal ${plan.waist}`) : "",
+        `${CH.timeChart({ id: "tape", label: `${esc(pick.name)} over time`, pts: pick.pts, goal: pick.id === "waist" ? plan.waist ?? null : null, from, to, counted: start, unit: " in" })}
+        <div class="mrows">${have.map((x) => `<button class="mrow${x.id === pick.id ? " on" : ""}" data-act="tape-pick" data-f="${x.id}"><span>${esc(x.name)}</span><small>${esc(since(x.pts, 2, ""))}</small><b>${Math.round(lastOf(x.pts).v * 100) / 100} in</b></button>`).join("")}${ratio ? `<div class="mrow"><span>V shape</span><small>shoulders ÷ waist, higher is wider</small><b>${ratio}</b></div>` : ""}</div>`,
+        missing.length ? `Not measured yet: ${esc(missing.join(", "))}.` : "",
+      )
+    : "";
+
+  // Food, two weeks: what went in, next to what the scale does.
+  const menu = F.menuOf(S1);
+  const days = F.foodDays(recs, t, 14).map((d) => ({ ...d, tg: F.target(menu, liftOn(d.d)) }));
+  const done = days.filter((d) => d.kcal > 0 && d.d !== t);
+  const avg = (k) => Math.round(done.reduce((a, d) => a + d[k], 0) / done.length);
+  const anyFood = days.some((d) => d.kcal > 0);
+  const eCard = anyFood
+    ? card(
+        "Calories, last 14 days",
+        `${chartKey("k-bar", "eaten")}${menu ? chartKey("k-ref", "the day's target") : ""}`,
+        `${CH.dayBars({ id: "kcal", label: "Calories a day", days: days.map((d) => ({ d: d.d, v: d.kcal, rough: d.rough, target: d.tg ? d.tg.kcal : 0 })), fmt: fmtN, unit: " kcal" })}
+        <div class="eyebrow" style="margin-top:6px">Protein, grams</div>
+        ${CH.dayBars({ id: "protein", label: "Protein a day", days: days.map((d) => ({ d: d.d, v: d.p, rough: d.rough, target: d.tg && d.tg.p ? d.tg.p : 0 })), fmt: fmtN, unit: " g", h: 112 })}`,
+        done.length ? `Average over ${plural(done.length, "logged day")}: ${fmtN(avg("kcal"))} kcal and ${avg("p")} g protein. Today is not counted until it is over.` : "Averages start tomorrow, when today is complete.",
+      )
+    : "";
+
+  return `<div class="bodyadd"><button class="btn gold" data-act="bodyweight">+ Weight</button><button class="btn gold" data-act="measure">+ Measurements</button></div>
+    ${plan.rhythm ? `<p class="muted small" style="margin:0 4px">${esc(plan.rhythm)}</p>` : ""}
+    ${tiles}${seg}${wCard}${fCard}${tCard}${eCard}
+    ${!w.length && !have.length ? `<div class="card"><div class="muted small">Add your weight, and your waist and neck with a tape. The charts start with the first number.</div></div>` : `<button class="btn quiet block" data-act="body-log">All numbers ›</button>`}`;
 }
 
+// Every number he has entered, newest first; any of them can be taken out.
+function bodyLogSheet() {
+  const t = today();
+  const U = UNIT();
+  const draw = () => {
+    const rows = [
+      ...F.weights(settings()).map((x) => ({ d: x.d, id: `w:${x.d}`, text: `${bwNum(x.v, U)} ${U}` })),
+      ...F.bodyLog(db.records).map((r) => ({ d: r.date, id: `b:${r.id}`, text: F.BODY_FIELDS.filter((f) => r[f.id]).map((f) => `${f.name.toLowerCase()} ${r[f.id]}`).join(", ") })),
+    ].sort((a, b) => (a.d < b.d ? 1 : a.d > b.d ? -1 : 0));
+    return rows.length
+      ? rows.map((x) => `<div class="foodrow"><span class="fr-name">${esc(x.text)}<small>${esc(x.d === t ? "Today" : shortDate(x.d, t))}</small></span><button class="btn quiet small" data-bdel="${esc(x.id)}" aria-label="Delete ${esc(x.text)}">Delete</button></div>`).join("")
+      : `<div class="muted small">Nothing here yet.</div>`;
+  };
+  openSheet(`<div class="guide"><div class="eyebrow">Body</div><h2>All numbers</h2><div class="foodlist" id="bodyRows">${draw()}</div><button class="btn gold block" data-close>Done</button></div>`, () => render());
+  const list = $("#bodyRows", $("#sheetBody"));
+  list.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-bdel]");
+    if (!b) return;
+    const [kind, id] = [b.dataset.bdel.slice(0, 1), b.dataset.bdel.slice(2)];
+    if (kind === "b") S.removeRecord(db, id);
+    else {
+      // The weights of both copies are joined day by day, so a deleted day stays as an empty one.
+      const log = (settings().bwLog || []).map((x) => (x && x.d === id ? { d: id, kg: 0, t: S.nowISO() } : x));
+      const left = log.filter((x) => x && x.kg > 0).sort((a, c) => (a.d < c.d ? -1 : 1));
+      setSettings({ bwLog: log, ...(left.length ? { bodyweight: left[left.length - 1].kg } : {}) });
+    }
+    FX.SFX.tap();
+    list.innerHTML = draw();
+  });
+}
+
+// The tape. Only the rows in gold are saved, so a number not taken today is never recorded as if it were.
 function measureSheet() {
   const t = today();
   const cur = F.lastBody(db.records);
   const askHeight = !(settings().heightIn > 0);
-  const dialOf = (id, label, v) => `<div><div class="muted small" style="text-align:center;margin-bottom:6px">${esc(label)}</div><div class="dial">
-      <button class="dial-btn" data-md="-0.25" data-mf="${id}" aria-label="Minus a quarter inch">−<small>¼</small></button>
-      <div class="dial-val"><input inputmode="decimal" enterkeyhint="done" autocomplete="off" data-mi="${id}" value="${v ?? ""}" placeholder="–" aria-label="${esc(label)}"><span>IN</span></div>
-      <button class="dial-btn" data-md="0.25" data-mf="${id}" aria-label="Plus a quarter inch">+<small>¼</small></button></div></div>`;
-  openSheet(`<div class="guide"><div class="eyebrow">Tape</div><h2>Measure</h2>
-    <p class="muted small" style="margin:0">In the morning, relaxed, the tape level and snug. In inches. Each number starts at your last one: change only what moved.</p>
-    ${askHeight ? dialOf("height", "Your height (asked once)", "") : ""}
-    ${F.BODY_FIELDS.map((f) => dialOf(f.id, f.need ? f.label : `${f.label} (optional)`, cur[f.id])).join("")}
+  const FIELDS = [...(askHeight ? [{ id: "height", name: "Height", how: "asked once", min: 48, max: 90 }] : []), ...F.BODY_FIELDS];
+  const on = new Set(["waist", ...(askHeight ? ["height"] : []), ...(cur.neck ? [] : ["neck"])]);
+  const row = (f) => `<div class="mset${on.has(f.id) ? " on" : ""}" data-row="${f.id}">
+      <button class="mname" data-mt="${f.id}"><b>${esc(f.name)}</b><small>${esc(f.how)}</small></button>
+      <button class="mstep" data-md="-0.25" data-mf="${f.id}" aria-label="${esc(f.name)}, minus a quarter inch">−</button>
+      <input inputmode="decimal" enterkeyhint="done" autocomplete="off" data-mi="${f.id}" value="${cur[f.id] ?? ""}" placeholder="in" aria-label="${esc(f.name)}, inches">
+      <button class="mstep" data-md="0.25" data-mf="${f.id}" aria-label="${esc(f.name)}, plus a quarter inch">+</button></div>`;
+  openSheet(`<div class="guide"><div class="eyebrow">Measurements, in inches</div><h2>Measure</h2>
+    <p class="muted small" style="margin:0">Morning, relaxed, tape level and snug. Each starts at your last number. Only the gold rows are saved: tap a name to switch it on or off.</p>
+    <div class="msets">${FIELDS.map(row).join("")}</div>
     <button class="start" id="mSave">Save</button>
     <button class="btn quiet block" data-close>Cancel</button></div>`);
   const body = $("#sheetBody");
   const box = (id) => $(`[data-mi="${id}"]`, body);
-  const val = (id) => {
-    const v = box(id) ? Number(box(id).value.replace(",", ".")) : NaN;
-    return v > 0 ? v : null;
+  const num = (id) => Math.round((Number(box(id).value.replace(",", ".")) || 0) * 100) / 100;
+  const turn = (id, yes) => {
+    if (yes) on.add(id);
+    else on.delete(id);
+    $(`[data-row="${id}"]`, body).classList.toggle("on", yes);
   };
   $$("[data-md]", body).forEach((b) =>
     b.addEventListener("click", () => {
-      const inp = box(b.dataset.mf);
-      inp.value = String(Math.max(0, Math.round(((Number(inp.value.replace(",", ".")) || 0) + Number(b.dataset.md)) * 4) / 4));
+      box(b.dataset.mf).value = String(Math.max(0, Math.round((num(b.dataset.mf) + Number(b.dataset.md)) * 4) / 4));
+      turn(b.dataset.mf, true);
+      FX.SFX.tap();
+    }),
+  );
+  $$("[data-mi]", body).forEach((i) => i.addEventListener("input", () => turn(i.dataset.mi, i.value.trim() !== "")));
+  $$("[data-mt]", body).forEach((b) =>
+    b.addEventListener("click", () => {
+      turn(b.dataset.mt, !on.has(b.dataset.mt));
+      if (on.has(b.dataset.mt) && !num(b.dataset.mt)) box(b.dataset.mt).focus();
       FX.SFX.tap();
     }),
   );
   $("#mSave", body).addEventListener("click", () => {
-    if (askHeight) {
-      const h = val("height");
-      if (!(h >= 48 && h <= 90)) return toast("Enter your height in inches, for example 74.");
-      setSettings({ heightIn: h });
+    const take = FIELDS.filter((f) => on.has(f.id));
+    if (!take.length) return toast("Tap what you measured first.");
+    for (const f of take) {
+      const v = num(f.id);
+      if (!v) {
+        box(f.id).focus();
+        return toast(`Enter the ${f.name.toLowerCase()}, or tap its name to leave it out.`);
+      }
+      if (v < f.min || v > f.max) return toast(`Check the ${f.name.toLowerCase()}: ${v} inches looks wrong.`);
     }
-    const v = Object.fromEntries(F.BODY_FIELDS.map((f) => [f.id, val(f.id)]));
-    if (!v.waist || !v.neck) return toast("Waist and neck are needed for body fat.");
-    if (!(v.waist > v.neck)) return toast("Check the numbers: the waist is larger than the neck.");
-    // One set a day: saving again the same day replaces it.
-    for (const old of db.records.filter((r) => r.kind === "body" && r.date === t)) S.removeRecord(db, old.id);
-    S.upsert(db, F.makeBody(v, t, S.nowISO(), S.newId("b")));
-    const bf = F.bodyFat(settings().heightIn, v.neck, v.waist);
+    const v = Object.fromEntries(take.filter((f) => f.id !== "height").map((f) => [f.id, num(f.id)]));
+    const neck = v.neck || cur.neck;
+    if (v.waist && neck && !(v.waist > neck)) return toast("Check the numbers: the waist is larger than the neck.");
+    if (askHeight && on.has("height")) setSettings({ heightIn: num("height") });
+    if (Object.keys(v).length) {
+      // One record a day: what is measured later the same day is added to it.
+      const had = F.bodyLog(db.records).find((r) => r.date === t);
+      if (had) S.upsert(db, Object.assign(had, v));
+      else S.upsert(db, F.makeBody(v, t, S.nowISO(), S.newId("b")));
+    }
+    const bf = v.waist ? F.bodyFat(settings().heightIn, neck, v.waist) : null;
     closeSheet();
     FX.SFX.tap();
     render();
@@ -1598,7 +1781,7 @@ document.addEventListener("click", async (e) => {
   if (el.dataset.tab) {
     if (RUN.active()) return;
     ui.tab = el.dataset.tab;
-    if (ui.tab === "food") Object.assign(ui, { foodDay: "t", foodSec: null });
+    if (ui.tab === "food") Object.assign(ui, { foodDay: "t", foodSec: null, foodGroup: null });
     ui.finish = null;
     closeSheet();
     FX.SFX.tap();
@@ -1619,6 +1802,7 @@ document.addEventListener("input", (e) => {
   else if (t.matches("[data-search]")) filterLibrary(t.value);
   else if (t.dataset.fin) finishInput(e);
 });
+CH.bind(document);
 document.addEventListener("focusin", RUN.onFocus);
 // The rest timer steps aside while a number box has the keyboard, so it never covers the box.
 document.addEventListener("focusin", (e) => e.target.dataset && e.target.dataset.in && document.body.classList.add("typing"));
