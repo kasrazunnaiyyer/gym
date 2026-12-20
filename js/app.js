@@ -17,7 +17,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.9.0";
+const APP_VERSION = "1.10.0";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -157,6 +157,7 @@ function renderToday() {
       <div class="row" style="gap:8px">${levelChip()}<button class="icon-btn" data-act="settings" aria-label="Settings">${SVG.gear}</button></div></div>
     ${hero(plan, day)}
     ${changeRow(plan, day)}
+    ${neckCard(plan)}
     ${plan.deload && plan.deload.deload ? checksCard(plan) : ""}
     <div class="card"><div class="row between" style="margin-bottom:12px"><span class="eyebrow">This week</span><button class="btn quiet small" style="min-height:30px;padding:0" data-tab="plan">Full plan ›</button></div>
       <div class="weekstrip">${plan.week.map((d) => `<button class="${dayClass(d)}" data-act="peek" data-date="${d.date}" aria-label="${esc(dayText(d))}"><span class="dot">${glyph(d)}</span>${esc(d.day.toUpperCase())}</button>`).join("")}</div>
@@ -199,7 +200,7 @@ function hero(plan, day) {
     const S1 = SESSIONS[id];
     return `<section class="hero"><div class="eyebrow">Today · ${esc(PHASES[p.phase] ? PHASES[p.phase].name : "")}${p.deload ? " · deload" : ""}</div>
       <h1 class="hero-title gradient">${esc(S1.name)}</h1>
-      <div class="hero-sub"><span>${esc(S1.focus)}</span><span>~${S1.minutes} min</span><span>${p.test ? "One all-out set each" : `Stop ${esc(p.rirText)} reps short`}</span></div>
+      <div class="hero-sub"><span>${esc(S1.focus)}</span><span>~${p.minutes} min</span><span>${p.test ? "One all-out set each" : `Stop ${esc(p.rirText)} reps short`}</span></div>
       ${rl}
       <button class="start" data-act="start">Start</button>
       <div class="preview">${previewRows(p)}</div></section>`;
@@ -261,6 +262,37 @@ function changeRow(plan, day) {
   if (!changeOptions(plan, day).length) return "";
   const changed = day.choice || day.shortSleep;
   return `<button class="btn quiet block change-btn" data-act="change-today">${changed ? "Today was changed · change it again" : "Something different today?"}</button>`;
+}
+
+// Neck work stays off until he has answered one question: a spark, shock or tingling means no neck
+// weights before a doctor has looked. The answer is kept in settings (neckCleared, neckHold).
+function neckCard(plan) {
+  const s = settings();
+  if (s.neckCleared || s.neckHold || plan.phase < 1) return "";
+  return `<button class="card next-up" data-act="neck-check" style="text-align:left;width:100%">${thumb("neck_extension")}<div><div class="eyebrow">New · neck work</div><div style="font-weight:700;margin-top:2px">One question before it starts</div></div><span class="chip">Answer</span></button>`;
+}
+
+function neckSheet() {
+  const held = !!settings().neckHold;
+  openSheet(`<div class="guide"><div class="eyebrow">Before neck work</div><h2>One question</h2>
+    <p style="margin:0">Sit tall. Bring your chin slowly to your chest, then look up.</p>
+    <p style="margin:0">Any <b>spark, electric shock, tingling or numbness</b> in the neck, shoulders or arms, now or in the last two weeks?</p>
+    <div class="sheet-list">
+      <button class="option" data-neck="ok"><b>Nothing at all</b><span>Neck work goes on: two light moves at the end of three sessions a week.</span></button>
+      <button class="option" data-neck="hold"><b>Yes, or not sure</b><span>It stays off. A doctor looks at it first.</span></button>
+      ${held ? `<button class="option" data-neck="ok"><b>A doctor has cleared it</b><span>Neck work goes on, starting without a plate.</span></button>` : ""}
+    </div>
+    <button class="btn block" data-close>Not now</button></div>`);
+  $$("[data-neck]", $("#sheetBody")).forEach((b) =>
+    b.addEventListener("click", () => {
+      const ok = b.dataset.neck === "ok";
+      setSettings(ok ? { neckCleared: true, neckHold: null } : { neckCleared: false, neckHold: today() });
+      FX.SFX.tap();
+      closeSheet();
+      render();
+      toast(ok ? "Neck work is on, from your next full lifting session." : "Neck work stays off. The rest of the plan goes on. Once a doctor has cleared it, switch it on in Settings.", null, null, ok ? 4000 : 8000);
+    }),
+  );
 }
 
 function changeSheet() {
@@ -362,7 +394,10 @@ function dayName(d) {
   return { TRAVEL: "Room circuit", EASY: "Easy cardio", INTERVALS: "Intervals 4×4", OTHER: "Sport", PRE: "Not started yet" }[d.type] || "Rest";
 }
 function daySub(d) {
-  if (d.type === "LIFT" && SESSIONS[d.session]) return `${SESSIONS[d.session].focus} · about ${SESSIONS[d.session].minutes} min`;
+  if (d.type === "LIFT" && SESSIONS[d.session]) {
+    const p = E.prescribe(d.session, db.records, { todayISO: d.date, phase: d.phase ?? (ui.plan || {}).phase ?? 1, deload: !!d.deload, settings: settings() });
+    return `${SESSIONS[d.session].focus} · about ${p.minutes} min`;
+  }
   if (d.type === "LIFT" || d.type === "TRAVEL") return "20 minutes, no gym";
   if (d.type === "EASY") return E.gymClosed(d.date, settings()) ? "30–45 min outside, gym closed" : "30–45 min at talk pace";
   if (d.type === "INTERVALS") return "40 min, 4 hard bouts";
@@ -465,7 +500,7 @@ function peekDay(iso) {
     else if (p.type === "LIFT" && SESSIONS[p.session]) {
       const pr = E.prescribe(p.session, db.records, { todayISO: iso, phase: p.phase, ramp: iso === t ? p.ramp : null, deload: !!p.deload, settings: settings() });
       const S1 = SESSIONS[p.session];
-      body = `${head(`${when}${p.deload ? " · deload" : ""}`, S1.name, `${S1.focus} · about ${S1.minutes} min · ${pr.test ? "one all-out set each" : `stop ${pr.rirText} reps short`}`)}
+      body = `${head(`${when}${p.deload ? " · deload" : ""}`, S1.name, `${S1.focus} · about ${pr.minutes} min · ${pr.test ? "one all-out set each" : `stop ${pr.rirText} reps short`}`)}
         <div class="preview">${previewRows(pr)}</div>
         ${iso === t ? "" : `<p class="muted small" style="margin:0">A forecast. The weights are set on the day, from your last sessions.</p>`}`;
     } else if (p.type === "EASY") {
@@ -518,6 +553,9 @@ async function appAct(act, el) {
       ui.recordsAll = true;
       render();
       return;
+    case "neck-check":
+      FX.SFX.tap();
+      return neckSheet();
     case "explain-sets":
       return explainSheet("sets");
     case "explain":
@@ -613,7 +651,7 @@ function finishScreen({ rec, before, title, small }) {
   const nDone = db.records.filter((r) => r.status === "done" && ["lift", "travel", "cardio", "other"].includes(r.kind)).length;
   const word = TITLES[nDone % TITLES.length];
   const fact = small ? null : nextFact();
-  ui.finish = { rec, rw, title, small, word, fact, insight: small ? null : insightFor(rec, before), beforeXP: rw.total - rw.xp, lucky: R.lucky(rec) };
+  ui.finish = { rec, rw, title, small, word, fact, insight: small ? null : dayLine(rec.day) || insightFor(rec, before), beforeXP: rw.total - rw.xp, lucky: R.lucky(rec) };
   ui.after = () => {
     const bar = $("#finXP");
     if (bar) bar.style.width = `${Math.round(rw.level.pct * 100)}%`;
@@ -627,6 +665,7 @@ function finishScreen({ rec, before, title, small }) {
   } else FX.sessionDone(word, title);
   if (rw.levelUp) FX.levelUp(rw.levelUp, R.tierFor(rw.levelUp).name);
   rw.badges.forEach((b, i) => FX.badge(b.name, (rw.levelUp ? 3200 : 1800) + i * 1500));
+  if (rw.muscles.length && !small) FX.badge(rw.muscles.map((m) => `${m.name} level ${m.level}`).join(", "), (rw.levelUp ? 3200 : 1800) + rw.badges.length * 1500);
   if (ui.finish.lucky && !small) setTimeout(() => FX.banner("Lucky session: double XP"), 2400);
 }
 
@@ -644,8 +683,10 @@ function renderFinish() {
     // The same count as Progress: weight × reps, without assistance, seconds or metres.
     const vol = L.toU(r.sets.reduce((v, s) => v + R.setVolume(s), 0), U);
     tiles.push([`${r.sets.length}${r.plannedSets ? `/${r.plannedSets}` : ""}`, "sets"], [`${r.minutes}`, "minutes"]);
-    if (vol) tiles.push([vol >= 10000 ? `${(vol / 1000).toFixed(1)}k` : `${Math.round(vol)}`, `${U} moved`]);
-    if (r.prs.length) tiles.push([`${r.prs.length}`, r.prs.length === 1 ? "PR" : "PRs"]);
+    // On target says more about the session than the kilos (fewer reps at a heavier weight move less).
+    if (r.onTarget) tiles.push([`${r.onTarget[0]}/${r.onTarget[1]}`, "on target"]);
+    else if (vol) tiles.push([vol >= 10000 ? `${(vol / 1000).toFixed(1)}k` : `${Math.round(vol)}`, `${U} moved`]);
+    if (r.prs.length && !r.onTarget) tiles.push([`${r.prs.length}`, r.prs.length === 1 ? "PR" : "PRs"]);
   } else if (r.kind === "check") {
     for (const c of CHECKS) if (r.values && r.values[c.id] !== undefined) tiles.push([`${r.values[c.id]}`, c.label.toLowerCase()]);
     if (r.values && r.values.bodyweight !== undefined) tiles.push([bwNum(r.values.bodyweight, UNIT()), `${UNIT()} body weight`]);
@@ -665,16 +706,44 @@ function renderFinish() {
     <h1 class="gradient">${esc(f.small ? "Done" : f.word)}</h1>
     ${streakLine}
     <div class="stats">${tiles.map(([b, s]) => `<div class="stat"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join("")}</div>
+    ${nextUpsCard(r)}
     ${prs ? `<div class="pr-list">${prs}</div>` : ""}
     ${badges}
     <div class="card" style="width:100%;display:grid;gap:10px;text-align:left">
       <div class="row between"><span class="eyebrow">Level ${rw.level.level} · ${esc(tier.name)}</span><span class="muted small">${rw.level.need - rw.level.into} XP to level ${rw.level.level + 1}</span></div>
-      <div class="xpbar"><i id="finXP" style="width:${Math.round(startPct * 100)}%"></i></div></div>
+      <div class="xpbar"><i id="finXP" style="width:${Math.round(startPct * 100)}%"></i></div>
+      ${rw.muscles.length ? `<div class="row wrap" style="gap:8px">${rw.muscles.map((m) => `<span class="chip" aria-pressed="true">${esc(m.name)} level ${m.level}</span>`).join("")}</div>` : ""}</div>
     ${f.insight ? `<div class="fact" style="border-left-color:var(--gold);background:rgba(255,200,61,.05)">${esc(f.insight)}</div>` : ""}
     ${f.fact ? `<div class="fact">${esc(f.fact.text)}<small>${esc(f.fact.source)}</small></div>` : ""}
     ${extra}
     <button class="start" data-act="finish-close">Back to today</button>
   </section>`;
+}
+
+// What this session earned, from the rule that sets the next session (engine.js earnedBy).
+function nextUpsCard(rec) {
+  const ups = E.earnedBy(db.records, rec, settings());
+  if (!ups.length) return "";
+  const U = (x, w) => L.wText(x.ex, w, L.unitOf(x.ex, SD()), SD());
+  const load = (x) => EXERCISES[x.ex].load;
+  const to = (x) => (load(x) === "assist" ? (x.w > 0 ? `${U(x, x.w)} of help` : "no help") : load(x) === "bodyweight" ? `+${U(x, x.w)}` : U(x, x.w));
+  const from = (x) => (rec.session === "TEST" || !x.from ? "" : `<s>${esc(U(x, x.from))}</s>`);
+  return `<div class="card ups"><div class="eyebrow">${rec.session === "TEST" ? "Your weights from this test" : "Unlocked for next time"}</div>
+    ${ups.map((x, i) => `<div class="uprow" style="animation-delay:${0.35 + i * 0.1}s"><span>${esc(exInfo(x.ex).short || exInfo(x.ex).name)}</span><span>${from(x)}<b>${esc(to(x))}</b></span></div>`).join("")}</div>`;
+}
+
+const dayLine = (d) =>
+  !d
+    ? null
+    : d.kind === "strong"
+      ? `Strong day: above plan on ${d.n} of ${d.of} lifts. Steps up are capped, so one great day cannot set your weights too high.`
+      : `Below plan on ${d.n} of ${d.of} lifts. A short night or a hard day does that. No weight drops after a single session.`;
+
+// Each muscle's own level (rewards.js muscleLevels). The neck shows once he trains it.
+function musclesCard() {
+  const rows = R.muscleLevels(db.records).filter((m) => m.id !== "neck" || m.sets || settings().neckCleared);
+  return `<div class="card"><div class="row between" style="margin-bottom:12px"><span class="eyebrow">Muscle levels</span><span class="muted small">from hard sets</span></div>
+    <div class="meter">${rows.map((m) => `<div class="mrow" role="img" aria-label="${m.name}, level ${m.level}, ${plural(m.toGo, "set")} to level ${m.level + 1}"><span class="mname">${esc(m.name)}</span><div class="mbar"><i style="width:${Math.round(m.pct * 100)}%"></i></div><span class="mnum">Lv ${m.level}</span></div>`).join("")}</div></div>`;
 }
 
 function badgeGlyph(b) {
@@ -753,6 +822,7 @@ function renderProgress() {
         return `<div class="stat"><b>${v >= 10000 ? Math.round(v / 1000) + "k" : v}</b><span>${U} moved</span></div>`;
       })()}
     </div>
+    ${musclesCard()}
     ${recordsCard(t)}
     ${heatmap(t)}
     ${checksTable()}
@@ -1087,9 +1157,9 @@ function otherSheet() {
   let pick = acts[0];
   let hard = false;
   openSheet(`<div class="guide"><div class="eyebrow">Counts as cardio</div><h2>What did you do?</h2>
-    <div class="seg" id="oAct">${acts.map((a, i) => `<button class="chip" data-a="${a}" aria-pressed="${i === 0}">${a}</button>`).join("")}</div>
+    <div class="chipwrap" id="oAct">${acts.map((a, i) => `<button class="chip" data-a="${a}" aria-pressed="${i === 0}">${a}</button>`).join("")}</div>
     <label class="big-input"><input id="oMin" inputmode="numeric" value="60"><span>Minutes</span></label>
-    <div class="seg" id="oInt"><button class="chip" data-h="0" aria-pressed="true">Easy</button><button class="chip" data-h="1" aria-pressed="false">Hard</button></div>
+    <div class="chipwrap" id="oInt"><button class="chip" data-h="0" aria-pressed="true">Easy</button><button class="chip" data-h="1" aria-pressed="false">Hard</button></div>
     <button class="start" id="oSave">Save</button></div>`);
   const body = $("#sheetBody");
   $$("#oAct [data-a]", body).forEach((b) =>
@@ -1653,6 +1723,7 @@ function settingsSheet() {
   const raw = settings();
   const SUB = {
     intervalsCleared: ["Off: Saturdays stay easy cardio until you turn this on.", "On: Saturdays are the 4×4 once the full program starts."],
+    neckCleared: ["Off. Tap to answer one question first.", "On: two light moves at the end of three sessions a week."],
     thuClosed: ["Off: Thursday can take a lift the week still needs.", "On: Thursday is always easy cardio without the gym."],
   };
   const subFor = (k, on, sub) => (SUB[k] ? SUB[k][on ? 1 : 0] : sub);
@@ -1670,6 +1741,7 @@ function settingsSheet() {
       <label class="big-input"><input inputmode="decimal" data-set="bodyweight" value="${esc(bwNum(s.bodyweight, s.unit))}"><span>Body weight, ${s.unit} (first guesses, assisted pull-ups)</span></label>
       <label class="big-input"><input inputmode="numeric" data-set="age" value="${esc(s.age)}"><span>Age (for heart-rate zones)</span></label>
       ${tog("intervalsCleared", "4×4 intervals cleared", "", s.intervalsCleared)}
+      ${tog("neckCleared", "Neck work", "", s.neckCleared)}
       ${tog("thuClosed", "Gym closed on Thursdays", "", s.thuClosed)}
       ${tog("sound", "Sound", "Set sounds, rest timer, fanfare.", raw.sound !== false)}
       ${tog("haptics", "Vibration", "Taps and timer alerts. Not on iPhone.", raw.haptics !== false)}
@@ -1691,7 +1763,8 @@ function settingsSheet() {
     b.addEventListener("click", () => {
       const k = b.dataset.tog;
       const now = settings();
-      const cur = k === "intervalsCleared" ? !!now.intervalsCleared : now[k] !== false;
+      const cur = k === "intervalsCleared" || k === "neckCleared" ? !!now[k] : now[k] !== false; // off until switched on
+      if (k === "neckCleared" && !cur) return neckSheet();
       setSettings({ [k]: !cur });
       b.classList.toggle("on", !cur);
       b.querySelector("span").textContent = subFor(k, !cur, b.dataset.sub);

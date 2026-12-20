@@ -16,7 +16,7 @@ const BAR = { kg: 20, lb: 45 };
 const EPS = 1e-6;
 
 // Moves done with the body's own weight that can take a plate.
-export const ADDED_WEIGHT = new Set(["back_extension"]);
+export const ADDED_WEIGHT = new Set(["back_extension", "neck_curl", "neck_extension"]);
 export const WEIGHT_LOADS = new Set(["db", "machine", "cable", "barbell", "assist"]);
 export const hasWeight = (id) => WEIGHT_LOADS.has(exInfo(id).load) || ADDED_WEIGHT.has(id);
 
@@ -140,7 +140,7 @@ function logged(history, exId, shared, u) {
 
 export function defaultStep(exId, u, S = {}) {
   const load = exInfo(exId).load;
-  if (ADDED_WEIGHT.has(exId)) return u === "lb" ? 5 : 2.5;
+  if (ADDED_WEIGHT.has(exId)) return (exInfo(exId).plateStep || 2.5) * (u === "lb" ? 2 : 1);
   if (u === "lb") return LB_STEPS[load] || 0;
   const own = (S.steps || {})[load];
   return (own !== undefined ? own : STEPS[load]) || 0;
@@ -233,6 +233,10 @@ export const e1rm = (w, r) => (r <= 1 ? w : w * (1 + r / 30)); // Epley
 // What a set says he can do: Epley on the reps done plus the reps he had left (past about 30 the
 // formula means little, so it stops there).
 const capacityOf = (eff, reps, rir) => eff * (1 + Math.min(Math.max(0, reps + rir), 30) / 30);
+// The reps he said were left. The last button is "4 or more", a floor: the farther from failure, the
+// more people undercount (by 3.7 reps at a called 3 left, 5.2 at a called 5; Zourdos 2021). His own
+// sets of 2026-12-19 agree: after a "4+" his next, heavier set showed 7 or more had been left.
+const leftOf = (s, asked) => (isNum(s.rir) ? Number(s.rir) + (Number(s.rir) >= P.farLeft ? P.farBonus : 0) : asked);
 const repsAt = (cap, eff, rir) => (eff > 0 ? 30 * (cap / eff - 1) - rir : 99);
 const loadFor = (cap, reps, rir) => cap / (1 + (reps + rir) / 30);
 
@@ -379,13 +383,41 @@ const START = {
   leg_extension: 0.3, seated_leg_curl: 0.25, lying_leg_curl: 0.22, adductor_machine: 0.35, standing_calf: 0.5, seated_calf: 0.3,
 };
 
-export function startGuess(exId, S, grid, u) {
+export function startGuess(exId, S, grid, u, like = 1) {
   const E = exInfo(exId);
   const f = START[exId];
   if (f === undefined || !grid || !grid.step || !(S.bodyweight > 0)) return null;
-  const v = toU(S.bodyweight * f, u);
+  // Assisted moves scale the weight lifted, not the help: body weight minus the assistance.
+  const kg = E.load === "assist" ? Math.max(0, S.bodyweight - S.bodyweight * (1 - f) * Math.min(like, P.likeAssist)) : S.bodyweight * f * like;
+  const v = toU(kg, u);
   const w = E.load === "assist" ? snap(v, grid, "up") : Math.max(lightest(E, grid, u), snap(v, grid, "down"));
   return fromU(w, u);
+}
+
+// How much stronger (or not) he is than the body-weight guess, from what he has already lifted in the
+// same kind of move: chest press and shoulder press speak for the incline press, pulldown and row for
+// the curls. Each lift gives the weight he could do for 15 reps with 2 left, over its own body-weight
+// guess; the lifts are averaged (geometric mean) and held between 0.8 and 1.5, so one odd number or a
+// plate that weighs less than he thinks cannot carry far. Returns { f, from: [ids] } or null.
+const PATTERN = { front_delts: "push", side_delts: "push", chest: "push", triceps: "push", back: "pull", rear_delts: "pull", biceps: "pull", quads: "legs", hams: "legs", calves: "legs" };
+export function likeFactor(exId, history, S, beforeISO) {
+  const want = PATTERN[exInfo(exId).group];
+  if (!want || !(S.bodyweight > 0)) return null;
+  const rows = [];
+  for (const id of Object.keys(START)) {
+    const E = exInfo(id);
+    if (id === exId || PATTERN[E.group] !== want || !WEIGHT_LOADS.has(E.load) || (E.unit || "reps") !== "reps") continue;
+    const last = exerciseHistory(history, id, beforeISO).find((p) => !p.deload);
+    if (!last) continue;
+    const cap = Math.max(...last.sets.filter((s) => s.r > 0).map((s) => capacityOf(effective(E, s.w, S), s.r, isNum(s.rir) ? Number(s.rir) : last.test ? 0 : Number.isFinite(last.rirPlan) ? last.rirPlan : 2)));
+    const base = E.load === "assist" ? S.bodyweight * (1 - START[id]) : S.bodyweight * START[id];
+    if (cap > 0 && base > 0) rows.push({ id, r: loadFor(cap, 15, 2) / base, same: E.group === exInfo(exId).group, at: last.date });
+  }
+  if (!rows.length) return null;
+  const f = Math.exp(rows.reduce((a, x) => a + Math.log(x.r), 0) / rows.length);
+  // Named on screen: the closest ones first (same muscle), then the most recent.
+  const from = rows.sort((a, b) => b.same - a.same || (a.at < b.at ? 1 : a.at > b.at ? -1 : 0)).slice(0, 2).map((x) => x.id);
+  return { f: clamp(f, P.likeMin, P.likeMax), from };
 }
 
 // ---------- What to lift next session ----------
@@ -422,7 +454,10 @@ const WHY = {
   test: (n) => `Test set: a weight you should fail at after about ${n} reps. Go until a rep fails with good form, then log every rep you did.`,
   fromTest: (iso, set, mid, rir) => `From your test on ${dayTxt(iso)} (${set} to failure): the weight for about ${mid} reps with ${rir} left.`,
   guess: "First time. A light guess from your body weight: lift what feels right and log it.",
+  like: (ids) => `First time. Worked out from your ${ids.map((id) => (exInfo(id).short || exInfo(id).name).toLowerCase().replace(/^db /, "dumbbell ")).join(" and ")}, on the light side: lift what feels right and log it.`,
   first: "First time: find a number of reps that feels right.",
+  bare: (n, uw) => `Still without a plate. Even the smallest one is a big jump here, so first get ${n} ${uw} on every set.`,
+  holdFirst: "Once more without a plate. If it felt easy and nothing is sore, a small plate can follow.",
   deload: (uw) => `Deload week: same weight, ${uw === "m" ? "a shorter distance" : uw === "sec" ? "shorter holds" : "fewer reps"}, easy sets.`,
   hold: "A few days off: same as last time.",
   ramp: () => "Back after a break: lighter for a few sessions, building back up.",
@@ -473,8 +508,9 @@ export function recommend(exId, history, rng, ctx) {
   const out = (o) => ({ u, ...o });
   const past = exerciseHistory(history, exId, ctx.todayISO);
   if (!past.length) {
-    const g = weighted ? startGuess(exId, S, grid, u) : null;
-    return out({ w: g, reps: g !== null ? hi : lo, basis: "new", guess: g !== null, why: g !== null ? WHY.guess : WHY.first });
+    const like = weighted ? likeFactor(exId, history, S, ctx.todayISO) : null;
+    const g = weighted ? startGuess(exId, S, grid, u, like ? like.f : 1) : null;
+    return out({ w: g, reps: g !== null ? hi : lo, basis: "new", guess: g !== null, like: g !== null && like ? like.from : undefined, why: g === null ? E.firstWhy || WHY.first : like ? WHY.like(like.from) : WHY.guess });
   }
   // A deload session repeats the weights with reps left in reserve on purpose: progression reads past it.
   const normal = past.filter((p) => !p.deload);
@@ -535,13 +571,16 @@ export function recommend(exId, history, rng, ctx) {
     return out({ w: Wn, reps: allTop ? hi : Math.min(hi, (lastReps[0] || lo) + 1), perSet: lastReps.map((r) => Math.min(hi, r + 1)), basis: allTop ? "top" : "repeat", why: allTop ? WHY.top : WHY.repeat(uw) });
   }
 
+  // Neck moves: the first sessions stay without a plate, however easy they felt.
+  if (E.holdFirst && past.length < E.holdFirst) return out({ w: Wn, reps: hi, basis: "hold", why: WHY.holdFirst });
+
   const minR = Math.min(...repsW);
   const effW = effective(E, W, S);
   const harder = (k) => (assist ? Math.max(0, v0 - k * step) : v0 + k * step);
   const easier = (k) => (assist ? v0 + k * step : Math.max(lightV, v0 - k * step));
   const effV = (v) => effective(E, fromU(v, u), S);
   // His own count of reps left after each set when he gave one; else what that session asked for.
-  const left = (s, p) => (isNum(s.rir) ? Number(s.rir) : Number.isFinite(p.rirPlan) ? p.rirPlan : rir);
+  const left = (s, p) => leftOf(s, Number.isFinite(p.rirPlan) ? p.rirPlan : rir);
   const cap = Math.max(...atW.map((s) => capacityOf(effW, s.r || 0, left(s, last))));
 
   // ---- Test day (Option A, his pick of 2026-12-13) ----
@@ -583,7 +622,7 @@ export function recommend(exId, history, rng, ctx) {
     // Far past the top, or at the top with many more reps left than the session asked for (his own
     // count after each set): a bigger step, sized from what the sets showed.
     const plan = Number.isFinite(last.rirPlan) ? last.rirPlan : rir;
-    const spare = atW.every((s) => isNum(s.rir)) ? Math.min(...atW.map((s) => Number(s.rir) - plan)) : 0;
+    const spare = atW.every((s) => isNum(s.rir)) ? Math.min(...atW.map((s) => leftOf(s, plan) - plan)) : 0;
     const way = minR - hi + Math.max(0, spare) >= P.wayOver && !big;
     if (way) {
       const capF = steady.length <= 2 ? P.calibrationCap : P.bigStepCap;
@@ -630,16 +669,31 @@ export function recommend(exId, history, rng, ctx) {
   // Same weight, one more rep on each set.
   const prev = normal[1];
   const afterJump = prev && effective(E, mw(prev), S) < effW - EPS;
-  const per = repsW.map((r) => Math.max(1, Math.min(need, r + 1)));
+  // A later set never asks for less than a normal drop from the first (2 reps a set), up to the
+  // bottom of the range: 12 then 7 after a 30-second rest is a short rest, not a 7-rep weight.
+  const floorAt = (i) => Math.min(lo, (repsW[0] || 0) - 2 * i);
+  const per = repsW.map((r, i) => Math.max(1, Math.min(need, Math.max(r + 1, i ? floorAt(i) : 0))));
   const more = minR >= hi;
-  return out({ w: Wn, reps: per[0], perSet: per, basis: more ? "more" : "repeat", why: more ? WHY.more(need, uw) : afterJump && minR < lo ? WHY.afterJump(lo, uw) : WHY.repeat(uw) });
+  return out({ w: Wn, reps: per[0], perSet: per, basis: more ? "more" : "repeat", why: ADDED_WEIGHT.has(exId) && !W ? WHY.bare(need, uw) : more ? WHY.more(need, uw) : afterJump && minR < lo ? WHY.afterJump(lo, uw) : WHY.repeat(uw) });
+}
+
+// How far a set came out over (+) or under (-) what was asked, in reps at the weight he used: 80 kg
+// for 8 when 75 kg for 10 was asked is about even (Epley). Without a weight, or in seconds and metres,
+// the plain difference. Null when nothing was asked.
+export function vsTarget(exId, s, tg, S) {
+  if (!s || !tg || !(s.r > 0) || !(tg.r > 0)) return null;
+  const E = exInfo(exId);
+  if ((E.unit || "reps") !== "reps" || !WEIGHT_LOADS.has(E.load) || !isNum(s.w) || !isNum(tg.w)) return s.r - tg.r;
+  const eff = effective(E, s.w, S);
+  if (!(eff > 0)) return s.r - tg.r;
+  return Math.round((s.r - repsAt(capacityOf(effective(E, tg.w, S), tg.r, 0), eff, 0)) * 10) / 10;
 }
 
 // ---------- The next set, today ----------
 // A working set far outside the range moves the rest of that exercise's sets now, not next session
 // (rep-based autoregulation, which ranked first for strength in Huang 2025). Up: 3+ reps past the
-// top (a fifth of the top on long ranges), not in a deload or a ramp, and only to a weight that still
-// lands in the range. Down: 2+ reps under the bottom, and 3+ under what was expected for that set at
+// top (a fifth of the top on long ranges), counting the reps he said he had left beyond the ones
+// asked for, not in a deload or a ramp, and only to a weight that still lands in the range. Down: 2+ reps under the bottom, and 3+ under what was expected for that set at
 // that weight (ctx.expect: the recommendation's own estimate, or the target): a step up can land
 // under the range on purpose, and it gets its sessions before it is judged. The new weight is sized for the middle of the range from what the set showed,
 // rounded toward easier, at least one step, at most +25% at once, and only if it lands closer to the
@@ -656,13 +710,17 @@ export function adjustNext(exId, set, ctx) {
   const rir = Number.isFinite(ctx.rir) ? ctx.rir : 2;
   const assist = E.load === "assist";
   const planned = Number.isFinite(ctx.expect) ? ctx.expect : Infinity;
+  // What the set was worth at the effort asked for: 12 reps with 4 or more left, when 3 were asked,
+  // is a 16-rep set. Only his own answer moves it; without one the reps stand as they are.
+  const left = leftOf(set, rir);
+  const worth = set.r + Math.max(0, left - rir);
   let dir = null;
-  if (set.r >= hi + Math.max(P.wayOver, Math.round(hi * 0.2)) && !ctx.deload && !ctx.ramp) dir = "up";
+  if (set.r >= lo && worth >= hi + Math.max(P.wayOver, Math.round(hi * 0.2)) && !ctx.deload && !ctx.ramp) dir = "up";
   else if (set.r <= lo - Math.max(2, Math.round(lo * 0.2)) && set.r <= planned - 3) dir = "down";
   if (!dir) return null;
   const effW = effective(E, set.w, S);
   if (!(effW > 0)) return null;
-  const cap = capacityOf(effW, set.r, isNum(set.rir) ? Number(set.rir) : rir);
+  const cap = capacityOf(effW, set.r, left);
   const mid = Math.round((lo + hi) / 2);
   const v0 = snap(toU(set.w, u), grid, "near");
   const lightV = lightest(E, grid, u);
@@ -690,18 +748,20 @@ export function adjustNext(exId, set, ctx) {
   // about 30 reps the estimate is only a floor (the formula stops there), so a light first guess
   // done 30+ times may still move up, if the floor is at least half the range's bottom.
   const floorOnly = set.r + rir >= 30;
-  if (dir === "up" && est < (floorOnly ? lo / 2 : lo)) return null;
-  if (gap(est, lo, hi) >= gap(set.r, lo, hi)) return null;
+  // After his own "more left" the estimate is on the low side too: one step may land 2 reps under.
+  if (dir === "up" && est < (floorOnly ? lo / 2 : worth > set.r ? lo - 2 : lo)) return null;
+  if (gap(est, lo, hi) >= gap(dir === "up" ? worth : set.r, lo, hi)) return null;
   // The target shown for a step up is at least the bottom of the range; est goes with it, so the next
   // set is judged against what was really expected.
   const reps = clamp(Math.round(est), dir === "up" ? lo : 1, hi);
-  return { w, reps, est: Math.round(est * 10) / 10, dir, why: adjustWhy(dir, set.r, ctx.range, assist) };
+  return { w, reps, est: Math.round(est * 10) / 10, dir, why: adjustWhy(dir, set.r, ctx.range, assist, dir === "up" && set.r < hi + P.wayOver) };
 }
 
 // The line under the next set after an adjustment. No weight in it: the screen shows the new
 // weight right above, in whatever unit is on at the time.
 // Short enough for one line on a phone.
-export function adjustWhy(dir, r, rng, assist) {
+export function adjustWhy(dir, r, rng, assist, easy = false) {
   const then = assist ? `next set, ${dir === "up" ? "less" : "more"} assistance` : `the next set is ${dir === "up" ? "heavier" : "lighter"}`;
+  if (easy) return `${amt(r, "reps")} with plenty left: ${then}.`;
   return `${amt(r, "reps")} is ${dir === "up" ? "over" : "under"} ${range(rng)}: ${then}.`;
 }

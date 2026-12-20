@@ -5,9 +5,17 @@
 // Lift blocks: { ex, sets, reps: [lo, hi], rest (seconds after the set), p2 (sets in phase 2),
 //   minPhase (first phase it appears), optional (shown as "if time"), extra (full body only,
 //   left out in phase 1) } or a superset { pair: [itemA, itemB], rest } where each item is
-//   { ex, sets, reps, p2 }.
+//   { ex, sets, reps, p2 }. needs: "neck" = only once neck work is switched on (settings.neckCleared).
+//   An item's rir is the fewest reps to leave on it, whatever the phase asks.
+//
+// Built to take an hour at most, warm-up included, at full sets (his limit, 2026-12-20: "45 mins.. or
+// maybe 1 hour"; test/engine.test.js checks it with estimateMinutes). The heavy first lifts stay
+// straight sets; the time comes from pairing moves that do not tire each other and from 60 to 90
+// seconds of rest elsewhere. Supersets like these keep size and strength gains (Zhang 2025, 19
+// studies); rest past 90 seconds adds no size (Singer 2024), and in a pair each muscle also rests
+// while the other one works, so 45 seconds there is about 90 for the muscle.
 
-export const PROGRAM_VERSION = "v2.1-2026-12-20";
+export const PROGRAM_VERSION = "v2.2-2026-12-20";
 
 export const DATES = {
   intro: "2026-12-12", // the first light session
@@ -17,68 +25,98 @@ export const DATES = {
 
 export const ROTATION = ["UA", "LA", "UB", "LB"];
 
+// Neck work, his ask of 2026-12-20 ("I do want a bigger neck btw"). Lifting alone does not grow it:
+// 12 weeks of squats, deadlifts and rows left the neck the same size, and adding 3 sets of neck
+// extension three days a week grew it 13% (Conley 1997). So three days a week: every full-body day,
+// then Monday, Wednesday and Friday. Always light, always 3 or more reps left.
+const NECK = [
+  { ex: "neck_extension", sets: 2, reps: [12, 15], rir: 3 },
+  { ex: "neck_curl", sets: 2, reps: [12, 15], rir: 3 },
+];
+
 export const SESSIONS = {
   UA: {
     name: "Upper A",
     focus: "Shoulders",
     kind: "upper",
-    minutes: 60,
     blocks: [
-      { ex: "db_shoulder_press", sets: 3, reps: [6, 10], rest: 150 },
-      { ex: "cable_lateral", sets: 4, reps: [12, 20], rest: 60, p2: 3 },
-      { ex: "lat_pulldown", sets: 3, reps: [8, 12], rest: 120 },
-      { ex: "incline_db_press", sets: 3, reps: [8, 12], rest: 120 },
-      { ex: "chest_supported_row", sets: 3, reps: [8, 12], rest: 120 },
+      { ex: "db_shoulder_press", sets: 3, reps: [6, 10], rest: 120 },
+      { ex: "cable_lateral", sets: 4, reps: [12, 20], rest: 30, p2: 3 }, // one arm rests while the other works
+      { ex: "lat_pulldown", sets: 3, reps: [8, 12], rest: 90 },
+      {
+        // The same bench at about 30 degrees: press lying back, then row lying face down on it.
+        pair: [
+          { ex: "incline_db_press", sets: 3, reps: [8, 12] },
+          { ex: "chest_supported_row", sets: 3, reps: [8, 12] },
+        ],
+        rest: 60,
+      },
       {
         pair: [
           { ex: "incline_db_curl", sets: 3, reps: [10, 15] },
           { ex: "overhead_rope_ext", sets: 3, reps: [10, 15] },
         ],
-        rest: 90,
+        rest: 45,
       },
-      { ex: "reverse_pec_deck", sets: 2, reps: [15, 20], rest: 60 },
+      { ex: "face_pull", sets: 2, reps: [15, 20], rest: 45 }, // the rope and the cable are already there
     ],
   },
   LA: {
     name: "Lower A",
     focus: "Hack squat",
     kind: "lower",
-    minutes: 60,
     blocks: [
-      { ex: "box_jump", sets: 3, reps: [3, 3], rest: 60, minPhase: 3 },
-      { ex: "hack_squat", sets: 3, reps: [6, 10], rest: 150 },
-      { ex: "rdl", sets: 3, reps: [8, 10], rest: 150 },
-      { ex: "leg_extension", sets: 3, reps: [12, 15], rest: 75 },
-      { ex: "seated_leg_curl", sets: 3, reps: [10, 15], rest: 75 },
+      { ex: "box_jump", sets: 3, reps: [3, 3], rest: 45, minPhase: 3 },
+      { ex: "hack_squat", sets: 3, reps: [6, 10], rest: 120 },
+      { ex: "rdl", sets: 3, reps: [8, 10], rest: 120 },
+      {
+        pair: [
+          { ex: "leg_extension", sets: 3, reps: [12, 15] },
+          { ex: "seated_leg_curl", sets: 3, reps: [10, 15] },
+        ],
+        rest: 45,
+      },
       {
         pair: [
           { ex: "standing_calf", sets: 3, reps: [10, 15] },
           { ex: "db_lateral", sets: 3, reps: [12, 20], p2: 3 },
         ],
-        rest: 60,
+        rest: 45,
       },
-      { ex: "cable_crunch", sets: 2, reps: [10, 15], rest: 60 },
+      { ex: "cable_crunch", sets: 2, reps: [10, 15], rest: 45 },
+      { pair: NECK, rest: 30, needs: "neck" },
     ],
   },
   UB: {
     name: "Upper B",
     focus: "Lats",
     kind: "upper",
-    minutes: 60,
     blocks: [
-      { ex: "pull_up", sets: 3, reps: [6, 10], rest: 150 },
-      { ex: "single_arm_cable_row", sets: 3, reps: [10, 12], rest: 90 },
-      { ex: "chest_press", sets: 3, reps: [8, 12], rest: 120 },
-      { ex: "db_lateral", sets: 4, reps: [12, 20], rest: 60, p2: 3 },
-      { ex: "pec_deck", sets: 2, reps: [12, 15], rest: 60 },
-      { ex: "face_pull", sets: 2, reps: [15, 20], rest: 60 },
+      { ex: "pull_up", sets: 3, reps: [6, 10], rest: 120 },
+      {
+        pair: [
+          { ex: "single_arm_cable_row", sets: 3, reps: [10, 12] },
+          { ex: "db_lateral", sets: 4, reps: [12, 20], p2: 3 },
+        ],
+        rest: 60,
+      },
+      { ex: "chest_press", sets: 3, reps: [8, 12], rest: 90 },
+      {
+        // One machine: fly facing out, then turn round for the rear delts.
+        pair: [
+          { ex: "pec_deck", sets: 2, reps: [12, 15] },
+          { ex: "reverse_pec_deck", sets: 2, reps: [15, 20] },
+        ],
+        rest: 45,
+      },
       {
         pair: [
           { ex: "preacher_curl", sets: 3, reps: [10, 15] },
           { ex: "rope_pushdown", sets: 3, reps: [10, 15] },
         ],
-        rest: 90,
+        rest: 45,
       },
+      { pair: NECK, rest: 30, needs: "neck" },
       { ex: "hammer_curl", sets: 2, reps: [10, 15], rest: 60, optional: true },
     ],
   },
@@ -86,22 +124,27 @@ export const SESSIONS = {
     name: "Lower B",
     focus: "Split squat",
     kind: "lower",
-    minutes: 60,
     blocks: [
-      { ex: "broad_jump", sets: 3, reps: [3, 3], rest: 60, minPhase: 3 },
-      { ex: "bulgarian_split_squat", sets: 3, reps: [8, 12], rest: 90 },
-      { ex: "leg_press", sets: 3, reps: [10, 15], rest: 120 },
-      { ex: "lying_leg_curl", sets: 3, reps: [10, 15], rest: 75 },
-      { ex: "back_extension", sets: 2, reps: [10, 15], rest: 75 },
-      { ex: "adductor_machine", sets: 2, reps: [12, 15], rest: 60 },
+      { ex: "broad_jump", sets: 3, reps: [3, 3], rest: 45, minPhase: 3 },
+      { ex: "bulgarian_split_squat", sets: 3, reps: [8, 12], rest: 75 }, // one leg rests while the other works
+      { ex: "leg_press", sets: 3, reps: [10, 15], rest: 90 },
+      {
+        pair: [
+          { ex: "lying_leg_curl", sets: 3, reps: [10, 15] },
+          { ex: "adductor_machine", sets: 2, reps: [12, 15] },
+        ],
+        rest: 45,
+      },
       {
         pair: [
           { ex: "seated_calf", sets: 3, reps: [12, 15] },
           { ex: "cable_lateral", sets: 3, reps: [12, 20], p2: 3 },
         ],
-        rest: 60,
+        rest: 30,
       },
-      { ex: "farmers_carry", sets: 2, reps: [30, 40], rest: 90 },
+      { ex: "farmers_carry", sets: 2, reps: [30, 40], rest: 60 },
+      { pair: NECK, rest: 30, needs: "neck" },
+      { ex: "back_extension", sets: 2, reps: [10, 15], rest: 75, optional: true },
     ],
   },
   // Phase 1 (the first two weeks back) and any week that calls for full body.
@@ -109,22 +152,23 @@ export const SESSIONS = {
     name: "Full body",
     focus: "Everything, twice",
     kind: "full",
-    minutes: 45,
     blocks: [
       { ex: "leg_press", sets: 2, reps: [10, 12], rest: 120 },
-      { ex: "chest_press", sets: 2, reps: [10, 12], rest: 120 },
-      { ex: "lat_pulldown", sets: 2, reps: [10, 12], rest: 120 },
+      { ex: "chest_press", sets: 2, reps: [10, 12], rest: 90 },
+      { ex: "lat_pulldown", sets: 2, reps: [10, 12], rest: 90 },
       { ex: "seated_cable_row", sets: 2, reps: [10, 12], rest: 90 },
       { ex: "db_shoulder_press", sets: 2, reps: [10, 12], rest: 90 },
       { ex: "db_lateral", sets: 2, reps: [12, 15], rest: 60 },
-      { ex: "rdl", sets: 2, reps: [8, 10], rest: 120, extra: true },
+      { ex: "rdl", sets: 2, reps: [8, 10], rest: 90, extra: true },
+      { pair: NECK, rest: 30, needs: "neck" },
       {
         pair: [
           { ex: "db_curl", sets: 2, reps: [10, 15] },
           { ex: "rope_pushdown", sets: 2, reps: [10, 15] },
         ],
-        rest: 90,
+        rest: 45,
         extra: true,
+        optional: true,
       },
     ],
   },
@@ -133,7 +177,6 @@ export const SESSIONS = {
     name: "Express",
     focus: "30 minutes",
     kind: "full",
-    minutes: 30,
     blocks: [
       { ex: "leg_press", sets: 2, reps: [10, 12], rest: 90 },
       { ex: "chest_press", sets: 2, reps: [10, 12], rest: 90 },
@@ -155,7 +198,6 @@ export const SESSIONS = {
     name: "Test day",
     focus: "Find your numbers",
     kind: "full",
-    minutes: 40,
     test: true,
     note: "One all-out set per lift after the warm-up sets. Stop at the first rep that fails or loses form.",
     blocks: [
@@ -171,7 +213,6 @@ export const SESSIONS = {
     name: "First session",
     focus: "Light start",
     kind: "full",
-    minutes: 30,
     rir: 4,
     note: "Light on purpose. Every set should feel like 4 or 5 more reps were there.",
     blocks: [

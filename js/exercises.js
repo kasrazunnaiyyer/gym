@@ -17,10 +17,11 @@ export const GROUPS = {
   quads: "Quads",
   hams: "Hamstrings and glutes",
   calves: "Calves",
+  neck: "Neck",
 };
 
 // The meter shows these, in this order (his priorities first).
-export const METER = ["side_delts", "back", "biceps", "chest", "triceps", "rear_delts", "quads", "hams", "calves"];
+export const METER = ["side_delts", "back", "biceps", "neck", "chest", "triceps", "rear_delts", "quads", "hams", "calves"];
 
 export const EXERCISES = {
   // ---------- Upper body: dumbbells and cables ----------
@@ -47,7 +48,6 @@ export const EXERCISES = {
     cues: ["Press up until the arms are almost straight.", "Keep the shoulders down, away from the ears.", "Lower slowly to chin height."],
     mistakes: ["Seat too high, which shortens the range.", "Arching away from the pad."],
     swaps: ["db_shoulder_press"],
-    noImage: true,
   },
   cable_lateral: {
     name: "One-arm cable lateral raise",
@@ -430,6 +430,43 @@ export const EXERCISES = {
     swaps: [],
   },
 
+  // ---------- Neck ----------
+  // Body weight here is the head, about 7% of him (bodyShare, load.js effective); a small plate adds to it.
+  neck_curl: {
+    name: "Lying neck curl",
+    short: "Neck curl",
+    kind: "isolation",
+    load: "bodyweight",
+    bodyShare: 0.07,
+    plateStep: 1.25,
+    holdFirst: 2,
+    note: "Any spark, shock or tingling: stop, and leave the neck out today.",
+    group: "neck",
+    muscles: "Front and sides of the neck",
+    setup: "Lie on your back on a flat bench, shoulders at the end so your head is past it. First two sessions without a plate. Later a small plate on a folded towel on the forehead, held with both hands.",
+    cues: ["Start level: head in line with the body, never hanging below it.", "Tuck the chin and curl it slowly to the chest, 2 seconds up.", "3 seconds back to level. Keep breathing."],
+    mistakes: ["Dropping the head back below the bench.", "Jerking the first reps.", "Going near failure: always leave 3 or more.", "Any spark, shock or tingling: stop, and switch neck work off in Settings."],
+    firstWhy: "First two sessions: no plate, just your head. It is enough, and a sore neck is worse than sore legs.",
+    swaps: [],
+  },
+  neck_extension: {
+    name: "Lying neck extension",
+    short: "Neck extension",
+    kind: "isolation",
+    load: "bodyweight",
+    bodyShare: 0.07,
+    plateStep: 1.25,
+    holdFirst: 2,
+    note: "Any spark, shock or tingling: stop, and leave the neck out today.",
+    group: "neck",
+    muscles: "Back of the neck, upper traps",
+    setup: "Lie face down on a flat bench, chest at the end so your head is past it. First two sessions without a plate. Later a small plate on a folded towel on the back of the head, held with both hands.",
+    cues: ["Lower the head slowly until you look at the floor, 3 seconds.", "Lift to level, or just above it, and pause a second.", "Move only the neck: shoulders stay down, keep breathing."],
+    mistakes: ["Throwing the head back to finish a rep.", "Jerking the first reps.", "Going near failure: always leave 3 or more.", "Any spark, shock or tingling: stop, and switch neck work off in Settings."],
+    firstWhy: "First two sessions: no plate, just your head. It is enough, and a sore neck is worse than sore legs.",
+    swaps: [],
+  },
+
   // ---------- Lower body ----------
   hack_squat: {
     name: "Hack squat",
@@ -741,7 +778,6 @@ export const EXERCISES = {
     short: "Arm circles",
     kind: "warmup",
     load: "none",
-    noImage: true,
     muscles: "Shoulders",
     setup: "Stand tall, arms straight out to the sides.",
     cues: ["Ten circles forward, ten back.", "Start small and let them grow."],
@@ -754,7 +790,6 @@ export const EXERCISES = {
     short: "Stairs",
     kind: "cardio",
     load: "none",
-    noImage: true,
     muscles: "Heart and lungs, legs, glutes",
     setup: "Start on a low level. Stand tall, whole foot on each step.",
     cues: ["Easy: you can talk in full sentences.", "Hands rest on the rails for balance; the legs carry you.", "Push through the heel of each step."],
@@ -805,8 +840,6 @@ export const EXERCISES = {
     short: "Brisk walk",
     kind: "cardio",
     load: "none",
-    noImage: true,
-    pic: "incline_walk",
     muscles: "Heart and lungs, legs",
     setup: "Outside, or laps anywhere with room. Good shoes; a hill or a bridge makes it better.",
     cues: ["Walk as if you are late: warm, breathing harder, still talking.", "Swing the arms; quick steps rather than long ones.", "Too easy? Add a slope, or jog one minute in every five."],
@@ -817,8 +850,6 @@ export const EXERCISES = {
     short: "Bicycle",
     kind: "cardio",
     load: "none",
-    noImage: true,
-    pic: "bike",
     muscles: "Heart and lungs, thighs, calves",
     setup: "Saddle at hip height, so the knee stays slightly bent at the bottom.",
     cues: ["A light gear and quick pedalling, at a pace where you can talk.", "Pick a route with few stops, so the heart rate stays up."],

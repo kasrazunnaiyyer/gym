@@ -56,6 +56,7 @@ export function settingsWithDefaults(s = {}) {
     bodyweight: s.bodyweight || 95,
     age: s.age || 29,
     intervalsCleared: !!s.intervalsCleared,
+    neckCleared: !!s.neckCleared, // neck work waits for his answer to one question (app.js neckSheet)
     week1: s.week1 || DATES.week1,
     intro: s.intro || DATES.intro,
     thuClosed: s.thuClosed !== false,
@@ -534,6 +535,71 @@ export function suggestLoad(exId, history, range, ctx) {
   return L.recommend(exId, history, range, { ...ctx, settings: settingsWithDefaults(ctx.settings) });
 }
 
+// ---------- What today earns ----------
+// Where each exercise comes back: its next session in the forecast, with the rep range and the reps
+// left that session asks for. A deload only repeats the weights, so the search goes past it. A test day
+// sets the weights anew, so nothing is promised across one (null). Returns { exId: { date, reps, rir } }.
+export function nextSlots(history, rec, settings, days = 16) {
+  const others = history.filter((r) => r.id !== rec.id);
+  // A session still running counts as done: that is what the promise is for.
+  const now = [...others, isDone(rec) ? rec : { id: rec.id, kind: "lift", status: "done", date: rec.date, start: rec.start, session: rec.session, sets: [], projected: true }];
+  const out = {};
+  for (const d of projectPlan(now, rec.date, settings, days)) {
+    if (d.date <= rec.date || d.type !== "LIFT" || d.deload || !SESSIONS[d.session]) continue;
+    const p = prescribe(d.session, now, { todayISO: d.date, phase: d.phase, settings });
+    for (const it of p.blocks.flatMap((x) => x.items)) if (!(it.ex in out)) out[it.ex] = p.test ? null : { date: d.date, reps: it.reps, rir: it.rir ?? p.rir };
+  }
+  return out;
+}
+
+// The weight the app will give at an exercise's next session, from the sets done by then.
+const nextWeight = (history, rec, exId, slot, settings) => suggestLoad(exId, [...history.filter((r) => r.id !== rec.id), rec], slot.reps, { todayISO: slot.date, settings, rir: slot.rir });
+
+// What the app would give next time for an exercise of a running session, if its sets still to do went
+// for `reps` each (left out: only once they are all done). It asks the real rule for the real next
+// session, so the screen never promises a weight that session would not give.
+export function nextAfter(history, rec, bi, ii, { reps, settings, slots } = {}) {
+  const it = rec.plan.blocks[bi].items[ii];
+  const slot = (slots || nextSlots(history, rec, settings))[it.ex];
+  const here = rec.sets.filter((x) => x.b === bi && x.i === ii && x.ex === it.ex);
+  if (!slot || !here.length || (reps === undefined && here.some((x) => !x.done))) return null;
+  const sets = here.map((x) => (x.done ? x : { ...x, r: reps, rir: undefined, done: true }));
+  const now = { ...rec, status: "done", sets, planned: [{ ex: it.ex, reps: it.reps, w: it.targets && it.targets[0] ? it.targets[0].w : null }] };
+  return nextWeight(history, now, it.ex, slot, settings);
+}
+
+// No next weight to earn: on a test day, in a deload, on the way back from a break, in the room circuit.
+export const canUnlock = (rec, b) => !(b.type === "circuit" || rec.plan.test || rec.deload || (rec.ramp && rec.ramp.tier !== "short"));
+
+// "12 on both sets unlocks 75 kg": the reps on every set still to do that earn the next weight, for as
+// long as today can still earn it. Returns { reps, w, left, all } or null.
+export function unlockOf(history, rec, bi, ii, settings, slots = nextSlots(history, rec, settings)) {
+  const b = rec.plan.blocks[bi];
+  const it = b.items[ii];
+  const slot = slots[it.ex];
+  if (!slot || !canUnlock(rec, b) || (it.unit || "reps") !== "reps") return null;
+  const here = rec.sets.filter((x) => x.b === bi && x.i === ii && x.ex === it.ex);
+  const left = here.filter((x) => !x.done).length;
+  if (!left) return null;
+  // The top of next time's range, and 2 more before a big jump. Never fewer than today asks for.
+  const least = Math.max(...here.filter((x) => !x.done).map((x) => x.r || 0), it.reps[0]);
+  for (const reps of [...new Set([slot.reps[1], slot.reps[1] + PROGRESSION.bigJumpExtra].map((r) => Math.max(r, least)))]) {
+    const n = nextAfter(history, rec, bi, ii, { reps, settings, slots });
+    if (n && n.basis === "up") return { reps, w: n.w, left, all: here.length };
+  }
+  return null;
+}
+
+// What a finished session earned: every exercise whose weight goes up at its next session, or, after a
+// test day, the weights the test gave. Returns [{ ex, date, w, from, basis, ... }].
+export function earnedBy(history, rec, settings) {
+  if (rec.kind !== "lift" || rec.deload || !rec.sets) return [];
+  const slots = nextSlots(history, rec, settings);
+  const test = rec.session === "TEST";
+  const done = [...new Set((rec.planned || []).map((p) => p.ex))].filter((ex) => slots[ex] && EXERCISES[ex] && rec.sets.some((s) => s.ex === ex && s.done));
+  return done.map((ex) => ({ ex, date: slots[ex].date, ...nextWeight(history, rec, ex, slots[ex], settings) })).filter((x) => x.basis === (test ? "fromTest" : "up"));
+}
+
 function setsFor(item, sessionId, phase, ramp, deload) {
   let n = item.sets;
   if (phase === 2 && ROTATION.includes(sessionId)) n = item.p2 ?? 2;
@@ -570,13 +636,15 @@ export function prescribe(sessionId, history, ctx) {
   session.blocks.forEach((b, bi) => {
     if (b.minPhase && phase < b.minPhase) return;
     if (b.extra && phase <= 1) return;
+    if (b.needs === "neck" && !S.neckCleared) return;
     const raw = b.pair ? b.pair : [b];
     if (raw.every((i) => exInfo(i.ex).kind === "plyo") && ramp && !ramp.tier.jumps) return;
     const items = raw.map((item) => {
       const id = S.swaps[item.ex] && EXERCISES[S.swaps[item.ex]] ? S.swaps[item.ex] : item.ex;
       const E = exInfo(id);
       const sets = setsFor(item, sessionId, phase, ramp, ctx.deload);
-      const sug = suggestLoad(id, history, item.reps, { ...ctx, ramp, rir, test: !!session.test, settings: S });
+      const own = item.rir > rir ? item.rir : undefined; // a move that always keeps more reps in reserve
+      const sug = suggestLoad(id, history, item.reps, { ...ctx, ramp, rir: own ?? rir, test: !!session.test, settings: S });
       const targets = Array.from({ length: sets }, (_, k) => ({
         w: sug.w,
         r: sug.perSet && sug.perSet[k] !== undefined ? sug.perSet[k] : sug.reps,
@@ -595,22 +663,23 @@ export function prescribe(sessionId, history, ctx) {
         }
       }
       if (E.kind === "compound") firstCompound = false;
-      return { ex: id, base: item.ex, note: item.note || undefined, swapped: id !== item.ex, name: E.name, short: E.short, kind: E.kind, load: E.load, unit: E.unit, perSide: E.perSide, sets, reps: item.reps, suggestion: sug, targets, warm };
+      return { ex: id, base: item.ex, note: item.note || E.note || undefined, swapped: id !== item.ex, name: E.name, short: E.short, kind: E.kind, load: E.load, unit: E.unit, perSide: E.perSide, sets, reps: item.reps, rir: own, suggestion: sug, targets, warm };
     });
     blocks.push({ index: bi, type: b.pair ? "pair" : "single", rest: b.rest, optional: !!b.optional, items });
   });
   const plannedSets = blocks.filter((b) => !b.optional).reduce((n, b) => n + b.items.reduce((m, i) => m + i.sets, 0), 0);
+  const warmup = warmupFor(session.kind, S.warm);
   return {
     id: sessionId,
     name: session.name,
     focus: session.focus,
     kind: session.kind,
-    minutes: session.minutes,
+    minutes: estimateMinutes({ warmup, blocks }, history),
     rir,
     rirText: text,
     note: session.note || null,
     test: !!session.test,
-    warmup: warmupFor(session.kind, S.warm),
+    warmup,
     blocks,
     plannedSets,
     phase,
@@ -618,6 +687,35 @@ export function prescribe(sessionId, history, ctx) {
     ramp: ramp ? { tier: ramp.tier.id, step: ramp.step } : null,
   };
 }
+
+// ---------- How long a session takes ----------
+// Reps at 3 seconds each (both sides where it is one at a time), the rests, a minute to walk to and
+// set up each exercise, the lighter sets and the warm-up. Then his own pace: how long his last sessions
+// really took against the same sum, once there are two to go by (held between 0.85 and 1.3).
+const TIME = { rep: 3, setup: 60, warmSet: 75, machine: 300, move: 45, plyoRep: 4, metre: 1 };
+function blockSeconds(b, sets = Math.max(...b.items.map((i) => i.sets))) {
+  let s = TIME.setup + (b.rest || 0) * sets;
+  for (const it of b.items) {
+    const one = it.unit === "sec" ? it.reps[1] : it.unit === "m" ? it.reps[1] * TIME.metre : it.reps[1] * (it.kind === "plyo" ? TIME.plyoRep : TIME.rep);
+    s += it.sets * one * (it.perSide ? 2 : 1) + (it.warm ? it.warm.length : 0) * TIME.warmSet;
+  }
+  return s;
+}
+export function plainMinutes(p) {
+  const main = p.blocks.filter((b) => !b.optional);
+  const warm = (p.warmup || []).reduce((s, x) => s + (x.sec || TIME.move), 0);
+  const lastRest = main.length ? main[main.length - 1].rest || 0 : 0;
+  return (warm + main.reduce((s, b) => s + blockSeconds(b), 0) - lastRest) / 60;
+}
+export function paceOf(history) {
+  const r = lifts(history || [])
+    .filter((x) => x.estMin > 0 && x.minutes > 0 && plannedShare(x) >= 0.9)
+    .slice(-5)
+    .map((x) => x.minutes / x.estMin)
+    .sort((a, b) => a - b);
+  return r.length < 2 ? 1 : Math.max(0.85, Math.min(1.3, r[Math.floor((r.length - 1) / 2)]));
+}
+export const estimateMinutes = (p, history) => Math.round((plainMinutes(p) * paceOf(history)) / 5) * 5;
 
 export const gymClosed = (iso, settings = {}) => settings.thuClosed !== false && wday(dn(iso)) === CLOSED_DAY;
 

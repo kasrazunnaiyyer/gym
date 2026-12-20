@@ -471,6 +471,15 @@ export function pr(el, text) {
   burstFrom(el, 90, true);
   slam("PR", text);
 }
+// The next weight earned: a chime and the line at the top, after a record's own burst if there was one.
+export function unlocked(text, delay = 0) {
+  setTimeout(() => {
+    SFX.badge();
+    buzz([30, 50, 30]);
+    banner(text);
+    burst(innerWidth / 2, innerHeight * 0.16, 40, false);
+  }, delay);
+}
 export function sessionDone(title, sub) {
   SFX.fanfare();
   buzz([40, 60, 40, 60, 120]);

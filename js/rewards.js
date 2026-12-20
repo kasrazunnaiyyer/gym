@@ -168,6 +168,50 @@ export function stats(history, todayISO) {
   };
 }
 
+// ---------- Muscle levels ----------
+// Each muscle he is after has its own level, from the hard sets logged for it. About a week's work for
+// the first level (10 sets a week is what the 2026 ACSM guidelines ask for size), a few weeks' later on.
+export const MUSCLES = [
+  { id: "shoulders", name: "Shoulders", groups: ["side_delts", "front_delts", "rear_delts"] },
+  { id: "back", name: "Back", groups: ["back"] },
+  { id: "arms", name: "Arms", groups: ["biceps", "triceps"] },
+  { id: "chest", name: "Chest", groups: ["chest"] },
+  { id: "neck", name: "Neck", groups: ["neck"] },
+  { id: "legs", name: "Legs", groups: ["quads", "hams", "calves", "adductors"] },
+];
+export const muscleNeed = (L) => Math.round(10 * Math.pow(Math.max(0, L - 1), 1.5));
+export function muscleLevels(history) {
+  const n = {};
+  for (const r of history || []) {
+    if (!isDone(r) || !["lift", "travel"].includes(r.kind)) continue;
+    for (const s of workingSets(r)) {
+      const g = EXERCISES[s.ex] && EXERCISES[s.ex].group;
+      if (g) n[g] = (n[g] || 0) + 1;
+    }
+  }
+  return MUSCLES.map((m) => {
+    const sets = m.groups.reduce((a, g) => a + (n[g] || 0), 0);
+    let level = 1;
+    while (muscleNeed(level + 1) <= sets) level++;
+    const from = muscleNeed(level);
+    const to = muscleNeed(level + 1);
+    return { id: m.id, name: m.name, sets, level, toGo: to - sets, pct: (sets - from) / (to - from) };
+  });
+}
+
+// What kind of day it was, from the first set of each exercise against what was asked (later sets
+// carry the day's tiredness, first guesses say nothing about the day). Three or more exercises, and at
+// least half of them, two reps or more over or under. Returns { kind, n, of } or null.
+export function dayKind(firsts) {
+  const v = firsts.filter((x) => Number.isFinite(x));
+  const need = Math.max(3, Math.ceil(v.length / 2));
+  const up = v.filter((x) => x >= 2).length;
+  const down = v.filter((x) => x <= -2).length;
+  if (up >= need) return { kind: "strong", n: up, of: v.length };
+  if (down >= need) return { kind: "tough", n: down, of: v.length };
+  return null;
+}
+
 // About one training session in eight is a lucky one: its XP doubles. The draw comes from the
 // record's id, so it never changes and needs no extra state.
 export function lucky(rec) {
@@ -268,6 +312,8 @@ export function diffRewards(before, after, todayISO) {
   const bB = new Set(earnedBadges(before, todayISO));
   const sA = stats(after, todayISO);
   const newBadges = BADGES.filter((b) => !bB.has(b.id) && b.test(sA));
+  const mB = muscleLevels(before);
+  const muscles = muscleLevels(after).filter((m, i) => m.level > mB[i].level);
   return {
     xp: xpAfter - xpBefore,
     total: xpAfter,
@@ -275,6 +321,7 @@ export function diffRewards(before, after, todayISO) {
     levelUp: lvA.level > lvB.level ? lvA.level : null,
     tierUp: tierFor(lvA.level).name !== tierFor(lvB.level).name ? tierFor(lvA.level) : null,
     badges: newBadges,
+    muscles,
   };
 }
 

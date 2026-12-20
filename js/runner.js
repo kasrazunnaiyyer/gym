@@ -103,6 +103,7 @@ export function startLift(sessionId, plan) {
     rir: p.rirText,
     gap: plan.ramp ? plan.ramp.gap : null,
     plannedSets: p.plannedSets,
+    estMin: sessionId === "TRAVEL" ? undefined : Math.round(E.plainMinutes(p)), // for his pace (engine.paceOf)
     plan: p,
     sets: slotsFor(p),
     prs: [],
@@ -347,7 +348,7 @@ function numbersBlock(rec, it, s, { why = true } = {}) {
   if (why && adj && s.k > 0) line = `<p class="why adj">${esc(adj.why)}</p>`;
   else if (why && s.k === 0 && sug.why) {
     line =
-      sug.basis === "new" && sug.guess
+      sug.basis === "new" && sug.guess && !sug.like
         ? `<p class="why">First time: a light guess from your body weight, <button class="linkish" data-act="bodyweight">${esc(`${L.bwNum(S1.bodyweight, S1.unit)} ${S1.unit}`)}</button>. Lift what feels right and log it.</p>`
         : `<p class="why">${esc(sug.why)}</p>`;
   }
@@ -423,12 +424,48 @@ function setInfo(rec, st) {
     E1,
     circuit,
     // How hard: reps left in the tank. A hold or a carry has no reps to leave.
-    rir: circuit || (E1.unit || "reps") !== "reps" ? "" : p.test ? `<span>Until a rep fails</span>` : `<span>Stop ${esc(p.rirText)} reps short</span>`,
+    rir: circuit || (E1.unit || "reps") !== "reps" ? "" : p.test ? `<span>Until a rep fails</span>` : `<span>Stop ${esc(it.rir ? `${it.rir} or more` : p.rirText)} reps short</span>`,
     wt: hasWeight(s.ex) && !circuit,
     tag: circuit ? `ROUND ${s.k + 1} OF ${b.rounds}` : `${st.b + 1} OF ${p.blocks.length}${b.optional ? " · IF TIME" : ""}`,
     label: circuit ? `Move ${s.i + 1} of ${b.items.length}` : b.type === "pair" ? `Superset ${s.i ? "B" : "A"} · set ${s.k + 1} of ${total}` : `Set ${s.k + 1} of ${total}`,
     target: circuit ? it.repsText : `${repRange(it.reps, E1.unit)}${E1.unit === "reps" ? " reps" : ""}${E1.perSide ? " each side" : ""}`,
   };
+}
+
+// ---------- The game inside the session (1.10.0) ----------
+// It rewards what the plan is for: doing what was asked, and earning the next weight. Nothing to tap.
+
+// When each exercise comes back (engine.js nextSlots), worked out once a session and again when a
+// setting changes.
+let slotMemo = { key: "", v: {} };
+function slotsOf(rec) {
+  const key = [rec.id, C.settings().updated, C.db.records.length].join("|");
+  if (slotMemo.key !== key) slotMemo = { key, v: E.nextSlots(C.db.records, rec, C.settings()) };
+  return slotMemo.v;
+}
+
+// "12 on both sets unlocks 75 kg", while today can still earn it (engine.js unlockOf).
+function unlockLine(rec, bi, ii, s) {
+  const it = rec.plan.blocks[bi].items[ii];
+  // Not on a first guess: there the job is to find the weight that feels right.
+  if (it.ex !== s.ex || (s.k === 0 && (it.suggestion || {}).guess)) return "";
+  const n = E.unlockOf(C.db.records, rec, bi, ii, C.settings(), slotsOf(rec));
+  if (!n) return "";
+  const where = n.left === 1 ? "here" : n.left < n.all ? `on the last ${n.left} sets` : n.all === 2 ? "on both sets" : `on all ${n.all} sets`;
+  return `<p class="unlock">${SVG.lock}<span><b>${n.reps}</b> ${where} unlocks <b>${esc(gainText(s.ex, n.w))}</b></span></p>`;
+}
+const gainText = (id, w) => (exInfo(id).load === "assist" ? (w > 0 ? `${L.wText(id, w, uOf(id), SD())} of help` : "no help at all") : exInfo(id).load === "bodyweight" ? `a ${L.wText(id, w, uOf(id), SD())} plate` : L.wText(id, w, uOf(id), SD()));
+
+// Every set as a dot, gold when it was worth what was asked; and the XP so far. On the rest screen.
+function runCard(rec) {
+  if (rec.plan.test || rec.kind === "travel") return "";
+  const mine = rec.sets.filter((s) => s.done || !(rec.plan.blocks[s.b] || {}).optional);
+  const done = mine.filter((s) => s.done);
+  if (!done.length) return "";
+  const hit = done.filter((s) => s.hit).length;
+  const xp = done.length * R.XP.set + rec.prs.length * R.XP.pr;
+  return `<div class="runcard"><div class="setdots" role="img" aria-label="${hit} of ${done.length} sets on target">${mine.map((s) => `<i class="${s.done ? (s.hit ? "hit" : "done") : ""}"></i>`).join("")}</div>
+    <div class="row between"><span><b>${hit} of ${done.length}</b> on target</span><span class="xp">+${xp} XP</span></div></div>`;
 }
 
 function setStep(rec, st) {
@@ -458,6 +495,7 @@ function readyStep(rec, st) {
       <div class="ex-meta"><span>${esc(target)}</span>${rir}</div>
       ${then}
       ${circuit ? "" : numbersBlock(rec, it, s)}
+      ${circuit ? "" : unlockLine(rec, st.b, s.i, s)}
       ${it.note ? `<div class="muted small">${esc(it.note)}</div>` : ""}
       <button class="start" data-act="set-start" data-idx="${st.idx}">${circuit ? "Start" : "Start set"}</button>
       <button class="btn quiet block small" data-act="set-log" data-idx="${st.idx}">Already done? Log it</button>
@@ -583,6 +621,7 @@ function restStep(rec) {
     <div class="bigring${left <= 10 ? " warn" : ""}" id="restRing"><svg viewBox="0 0 100 100"><circle class="track" cx="50" cy="50" r="45"/><circle class="prog" id="restProg" cx="50" cy="50" r="45" stroke-dasharray="282.7" stroke-dashoffset="${282.7 * (1 - Math.max(0, left) / total)}"/></svg>
       <div class="inner"><b id="restT">${left > 0 ? mmss(Math.ceil(left)) : "GO"}</b><span>of ${esc(restText(total))}</span></div></div>
     <div class="row center"><button class="btn" data-act="rest-add">+30 s</button><button class="btn gold" data-act="rest-skip">Skip rest</button></div>
+    ${runCard(rec)}
     ${nextCard(rec)}
     <button class="btn quiet block" data-act="undo-last">Undo the last set</button>
   </div>`;
@@ -614,7 +653,7 @@ function nextCard(rec) {
         ? `Round ${s.k + 1} of ${b.rounds} · ${esc(it.repsText)}`
         : `Set ${s.k + 1} of ${total} · ${esc(fmtSet(s.ex, s.w, s.r ?? "", u))}`;
   const adj = it.own ? null : (rec.ui.adj || {})[`${s.b}-${s.i}`];
-  if (same) return `<div class="card nextcard">${thumb(it.ex, it.base)}<div><div class="eyebrow">Next</div><b>${what}</b>${adj && st.t === "set" ? `<p class="why adj" style="margin:4px 0 0">${esc(adj.why)}</p>` : ""}</div></div>`;
+  if (same) return `<div class="card nextcard">${thumb(it.ex, it.base)}<div><div class="eyebrow">Next</div><b>${what}</b>${adj && st.t === "set" ? `<p class="why adj" style="margin:4px 0 0">${esc(adj.why)}</p>` : ""}${st.t === "set" ? unlockLine(rec, st.b, s.i, s) : ""}</div></div>`;
   const src = imgSrc(it.ex, it.base);
   const nums = b.type === "circuit" ? `<div class="ex-meta"><span>${what}</span></div>` : `${numbersBlock(rec, it, s)}${st.t === "wset" ? `<div class="muted small">First a lighter set: ${L.wText(it.ex, it.warm[st.k].w, u, SD())} × ${it.warm[st.k].r}.</div>` : ""}`;
   return `<article class="card ex-card">
@@ -1092,8 +1131,9 @@ function toggleSet(rec, idx, el) {
   const sug = it.ex === s.ex ? it.suggestion || {} : {};
   const tg0 = it.ex === s.ex && it.targets ? it.targets[s.k] : null;
   const expect = Number.isFinite(sug.est) && sameW(sug.w, s.w) ? sug.est : tg0 && sameW(tg0.w, s.w) ? (Number.isFinite(tg0.est) ? tg0.est : tg0.r) : undefined;
+  markSet(rec, s);
   const prev = toDo.map((o) => ({ i: rec.sets.indexOf(o), w: o.w, r: o.r, u: o.u, editedW: o.editedW, tg: it.targets && it.targets[o.k] ? { ...it.targets[o.k] } : null }));
-  const adj = circuit || !toDo.length ? null : E.adjustNext(s.ex, s, { range: it.reps, rir: rec.plan.rir, settings: SD(), history: C.db.records, deload: rec.deload, ramp: !!rec.ramp, expect });
+  const adj = circuit || !toDo.length ? null : E.adjustNext(s.ex, s, { range: it.reps, rir: it.rir ?? rec.plan.rir, settings: SD(), history: C.db.records, deload: rec.deload, ramp: !!rec.ramp, expect });
   if (adj) {
     for (const o of toDo) {
       o.w = adj.w;
@@ -1147,7 +1187,9 @@ function toggleSet(rec, idx, el) {
     const ns = nx.idx !== undefined ? rec.sets[nx.idx] : null;
     if (ns) toast(`Now ${exName(ns.ex)}`, null, null, 1600);
   } else if (word && !complete) toast(word, null, null, 1200);
-  if (complete && !allDone) FX.banner(`${b.type === "single" ? it.short || it.name : b.type === "pair" ? "Superset" : "Circuit"} done`);
+  const won = !complete || !E.canUnlock(rec, b) ? [] : b.items.map((x, i) => [x, E.nextAfter(C.db.records, rec, s.b, i, { settings: C.settings(), slots: slotsOf(rec) })]).filter(([, n]) => n && n.basis === "up");
+  if (won.length) FX.unlocked(`Unlocked: ${won.map(([x, n]) => `${(x.short || x.name).toLowerCase().replace(/^db /, "DB ")} ${L.wText(x.ex, n.w, uOf(x.ex), SD())}`).join(", ")}`, celebrate ? 1300 : 250);
+  else if (complete && !allDone) FX.banner(`${b.type === "single" ? it.short || it.name : b.type === "pair" ? "Superset" : "Circuit"} done`);
   tick(true);
   return true;
 }
@@ -1202,7 +1244,7 @@ function applySwap(rec, bi, ii, id) {
   const it = b.items[ii];
   const E1 = exInfo(id);
   const was = it.ex;
-  const sug = E.suggestLoad(id, C.db.records, it.reps, { todayISO: rec.date, settings: C.settings(), ramp: rec.plan.rampCtx || null, deload: rec.deload, rir: rec.plan.rir });
+  const sug = E.suggestLoad(id, C.db.records, it.reps, { todayISO: rec.date, settings: C.settings(), ramp: rec.plan.rampCtx || null, deload: rec.deload, rir: it.rir ?? rec.plan.rir });
   Object.assign(it, { ex: id, name: E1.name, short: E1.short, unit: E1.unit, load: E1.load, perSide: E1.perSide, swapped: id !== it.base, suggestion: sug, warm: [] });
   it.targets = Array.from({ length: it.sets }, (_, k) => ({ w: sug.w, r: sug.perSet && sug.perSet[k] !== undefined ? sug.perSet[k] : sug.reps }));
   rec.sets.forEach((s) => {
@@ -1341,7 +1383,7 @@ function refreshGuesses(rec) {
   for (const [bi, b] of rec.plan.blocks.entries())
     b.items.forEach((it, ii) => {
       if (!it.suggestion || it.suggestion.basis !== "new" || rec.sets.some((s) => s.b === bi && s.i === ii && s.done)) return;
-      const sug = E.suggestLoad(it.ex, C.db.records, it.reps, { todayISO: rec.date, settings: C.settings(), rir: rec.plan.rir });
+      const sug = E.suggestLoad(it.ex, C.db.records, it.reps, { todayISO: rec.date, settings: C.settings(), rir: it.rir ?? rec.plan.rir });
       it.suggestion = sug;
       it.targets = (it.targets || []).map((tg) => ({ w: sug.w, r: tg.r }));
       for (const s of rec.sets)
@@ -1387,6 +1429,21 @@ async function sessionMenu(rec) {
   return true;
 }
 
+// How a set went against what was asked of it: `hit` for the dots, `vs` (reps over or under) for what
+// kind of day it was (rewards.js dayKind). A first guess gets no `vs`: it says nothing about the day.
+function markSet(rec, s) {
+  const b = rec.plan.blocks[s.b];
+  const it = b.items[s.i];
+  const same = it.ex === s.ex;
+  const vs = b.type === "circuit" || rec.plan.test ? null : L.vsTarget(s.ex, s, same && it.targets ? it.targets[s.k] : null, SD());
+  delete s.hit;
+  delete s.vs;
+  if (vs === null) return;
+  s.hit = vs >= -0.2;
+  const sug = (same && it.suggestion) || {};
+  if (!sug.guess && sug.basis !== "new") s.vs = vs;
+}
+
 // Sets lifted but not saved: finished on the clock and not logged yet, or reopened and not saved
 // again. Finishing the session saves them with the numbers on their log screen.
 function pendingSets(rec) {
@@ -1410,6 +1467,7 @@ export function finishLift(rec, { quiet = false } = {}) {
     s.t = v.t || (v.t1 ? new Date(v.t1).toISOString() : S.nowISO());
     if (v.t0 && v.t1) s.dur = Math.max(1, Math.round((v.t1 - v.t0) / 1000));
     delete s.reopened;
+    markSet(rec, s);
   }
   for (const ex of new Set(pend.map((i) => rec.sets[i]).filter((s) => rec.plan.blocks[s.b].type !== "circuit").map((s) => s.ex))) rebuildPR(rec, ex);
   const doneSets = rec.sets.filter((s) => s.done);
@@ -1426,6 +1484,9 @@ export function finishLift(rec, { quiet = false } = {}) {
     b.items.map((it) => ({ ex: it.ex, sets: it.sets, reps: it.reps, w: it.targets && it.targets[0] ? it.targets[0].w : null, optional: !!b.optional || undefined })),
   );
   rec.sets = doneSets.map((s) => ({ ex: s.ex, w: hasWeight(s.ex) && s.w !== undefined ? s.w : null, r: s.r, done: true, t: s.t, opt: rec.plan.blocks[s.b] && rec.plan.blocks[s.b].optional ? true : undefined, u: s.u === "lb" && hasWeight(s.ex) ? "lb" : undefined, dur: s.dur || undefined, rir: Number.isFinite(s.rir) ? s.rir : undefined }));
+  if (doneSets.some((s) => s.hit !== undefined)) rec.onTarget = [doneSets.filter((s) => s.hit).length, doneSets.filter((s) => s.hit !== undefined).length];
+  const day = rec.deload || rec.ramp ? null : R.dayKind([...new Set(doneSets.map((s) => s.ex))].map((id) => (doneSets.find((s) => s.ex === id) || {}).vs));
+  if (day) rec.day = day;
   rec.prs = rec.prs.map((p) => ({ ex: p.ex, type: p.type, text: p.text }));
   rec.status = "done";
   rec.end = end;

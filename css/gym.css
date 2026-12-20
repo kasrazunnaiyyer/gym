@@ -389,11 +389,18 @@ body.focus #tabs {
   font-weight: 500;
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 12px;
+  gap: 6px 0;
+  margin-left: -25px;
+  clip-path: inset(0 0 0 25px); /* a dot that would start a line falls in the strip cut off here */
 }
-.hero-sub span + span::before {
+.hero-sub span {
+  padding-left: 25px;
+  position: relative;
+}
+.hero-sub span::before {
   content: "·";
-  margin-right: 12px;
+  position: absolute;
+  left: 11px;
   color: var(--dim);
 }
 .reasons {
@@ -1613,9 +1620,9 @@ table.mini th {
   transform: translateX(20px);
   background: var(--gold);
 }
-.seg {
+.chipwrap {
   display: flex;
-  gap: 6px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -3155,7 +3162,7 @@ body.focus #toast {
 .mrows {
   display: grid;
 }
-.mrow {
+.mrows .mrow {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -3169,18 +3176,18 @@ body.focus #toast {
   font: inherit;
   text-align: left;
 }
-.mrow small {
+.mrows .mrow small {
   flex: 1;
   color: var(--muted);
   font-size: 0.76rem;
   text-align: right;
 }
-.mrow b {
+.mrows .mrow b {
   min-width: 54px;
   text-align: right;
   white-space: nowrap;
 }
-.mrow.on {
+.mrows .mrow.on {
   border-radius: 10px;
   border-top-color: transparent;
   background: rgba(255, 200, 61, 0.1);
@@ -3201,7 +3208,7 @@ body.focus #toast {
 .mset.on {
   border-color: var(--gold);
 }
-.mname {
+.mset .mname {
   display: grid;
   padding: 4px 0;
   border: 0;
@@ -3213,7 +3220,7 @@ body.focus #toast {
 .mset.on .mname b {
   color: var(--ink);
 }
-.mname small {
+.mset .mname small {
   color: var(--muted);
   font-size: 0.72rem;
   line-height: 1.2;
@@ -3242,4 +3249,94 @@ body.focus #toast {
 }
 .mset.on input {
   color: var(--ink);
+}
+
+/* ---------- The game inside the session (1.10.0) ---------- */
+.unlock {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 0.9rem;
+  line-height: 1.35;
+  color: var(--ink);
+}
+.unlock svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  fill: none;
+  stroke: var(--gold);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.unlock b {
+  display: inline;
+  margin: 0;
+  color: var(--gold);
+}
+.nextcard .unlock {
+  margin-top: 6px;
+}
+.runcard {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  padding: 0 4px;
+  font-size: 0.86rem;
+  color: var(--muted);
+}
+.runcard b {
+  color: var(--ink);
+}
+.runcard .xp {
+  color: var(--gold);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.setdots {
+  display: flex;
+  gap: 4px;
+}
+.setdots i {
+  flex: 1;
+  height: 8px;
+  border-radius: 4px;
+  background: #1b1f2b;
+}
+.setdots i.done {
+  background: #5a6276;
+}
+.setdots i.hit {
+  background: var(--gold);
+  box-shadow: 0 0 8px rgba(255, 200, 61, 0.45);
+}
+.ups {
+  width: 100%;
+  display: grid;
+  gap: 10px;
+  text-align: left;
+  border-color: rgba(255, 200, 61, 0.45);
+}
+.uprow {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  animation: pop 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.4) both;
+}
+.uprow s {
+  color: var(--muted);
+  margin-right: 10px;
+  font-size: 0.88rem;
+}
+.uprow b {
+  color: var(--gold);
+  font-size: 1.1rem;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-reduced-motion: reduce) {
+  .uprow {
+    animation: none;
+  }
 }

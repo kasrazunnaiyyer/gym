@@ -94,6 +94,11 @@ export const PROGRESSION = {
   e1rmMaxReps: 12, // estimated 1RM only from sets of 12 reps or fewer
   prMargin: 0.02, // an estimated-max record beats the old one by 2%: a true max varies about 2% day to day (Amdi 2026)
   wayOver: 3, // reps past the top of the range that mean the weight was far too light
+  farLeft: 4, // the "4 or more left" button: a floor, not a count
+  farBonus: 4, // what it counts as on top: people that far from failure undercount by 4 to 5 reps (Zourdos 2021)
+  likeMin: 0.8, // a first guess from his other lifts: at least 0.8x and at most 1.5x the body-weight guess,
+  likeMax: 1.5,
+  likeAssist: 1.25, // and at most 1.25x on assisted pull-ups, where too little help stops the set
   bigJump: 0.15, // a next step over 15% of the load is a big jump (light dumbbells, cable stacks)
   bigJumpExtra: 2, // before a big jump: the top of the range plus 2 on every set
   bigStepCap: 1.1, // a bigger step is at most +10%...
