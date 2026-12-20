@@ -17,7 +17,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.10.0";
+const APP_VERSION = "1.10.1";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -268,8 +268,8 @@ function changeRow(plan, day) {
 // weights before a doctor has looked. The answer is kept in settings (neckCleared, neckHold).
 function neckCard(plan) {
   const s = settings();
-  if (s.neckCleared || s.neckHold || plan.phase < 1) return "";
-  return `<button class="card next-up" data-act="neck-check" style="text-align:left;width:100%">${thumb("neck_extension")}<div><div class="eyebrow">New · neck work</div><div style="font-weight:700;margin-top:2px">One question before it starts</div></div><span class="chip">Answer</span></button>`;
+  if (plan.phase < 1 || !E.neckAsk(s, today())) return "";
+  return `<button class="card next-up" data-act="neck-check" style="text-align:left;width:100%">${thumb("neck_extension")}<div><div class="eyebrow">${s.neckHold ? "Neck work · two weeks on" : "New · neck work"}</div><div style="font-weight:700;margin-top:2px">${s.neckHold ? "The same question again" : "One question before it starts"}</div></div><span class="chip">Answer</span></button>`;
 }
 
 function neckSheet() {
@@ -279,7 +279,7 @@ function neckSheet() {
     <p style="margin:0">Any <b>spark, electric shock, tingling or numbness</b> in the neck, shoulders or arms, now or in the last two weeks?</p>
     <div class="sheet-list">
       <button class="option" data-neck="ok"><b>Nothing at all</b><span>Neck work goes on: two light moves at the end of three sessions a week.</span></button>
-      <button class="option" data-neck="hold"><b>Yes, or not sure</b><span>It stays off. A doctor looks at it first.</span></button>
+      <button class="option" data-neck="hold"><b>Yes, or not sure</b><span>It stays off and a doctor looks at it first. The app asks again in two weeks.</span></button>
       ${held ? `<button class="option" data-neck="ok"><b>A doctor has cleared it</b><span>Neck work goes on, starting without a plate.</span></button>` : ""}
     </div>
     <button class="btn block" data-close>Not now</button></div>`);
@@ -290,7 +290,7 @@ function neckSheet() {
       FX.SFX.tap();
       closeSheet();
       render();
-      toast(ok ? "Neck work is on, from your next full lifting session." : "Neck work stays off. The rest of the plan goes on. Once a doctor has cleared it, switch it on in Settings.", null, null, ok ? 4000 : 8000);
+      toast(ok ? "Neck work is on, from your next full lifting session." : "Neck work stays off and the rest of the plan goes on. The app asks again in two weeks. If a doctor clears it sooner, switch it on in Settings.", null, null, ok ? 4000 : 8000);
     }),
   );
 }

@@ -49,6 +49,11 @@ function plannedShare(rec) {
   return done / rec.plannedSets;
 }
 
+// The neck question: shown until he has answered it. After "Yes, or not sure" it comes back two weeks
+// later (it asks about the last two weeks), so neck work is never left off just because it was forgotten.
+export const NECK_ASK_AGAIN = 14; // days
+export const neckAsk = (s, todayISO) => !s.neckCleared && (!s.neckHold || dn(todayISO) - dn(s.neckHold) >= NECK_ASK_AGAIN);
+
 export function settingsWithDefaults(s = {}) {
   return {
     ...s,
