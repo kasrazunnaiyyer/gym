@@ -1,7 +1,7 @@
 // The decision engine: given the log and today's date, what is today, and how hard.
 // Pure functions, no DOM, no storage: the app and the coach's report tool both use it.
 
-import { SESSIONS, ROTATION, PHASES, TEMPLATE, CLOSED_DAY, WEEK_TARGETS, DATES, CARDIO, WARMUP, warmupFor } from "./program.js";
+import { SESSIONS, ROTATION, PHASES, TEMPLATE, CLOSED_DAY, WEEK_TARGETS, DATES, CARDIO, WARMUP, TRAVEL, warmupFor } from "./program.js";
 import { EXERCISES, STEPS, GROUPS, ex as exInfo } from "./exercises.js";
 import { GAP_TIERS, CARDIO_GAP, DELOAD, PROGRESSION, ROTATION_MIN_SHARE } from "./rules.js";
 import * as L from "./load.js";
@@ -46,6 +46,7 @@ function uniqueDays(list) {
   return [...new Set(list.map((r) => r.date))].sort();
 }
 function plannedShare(rec) {
+  if (rec.projected) return rec.plannedSets > 0 ? 1 : 0;
   const done = workingSets(rec).filter((s) => !s.opt).length;
   if (!rec.plannedSets) return 1;
   return done / rec.plannedSets;
@@ -392,8 +393,7 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
 
   let prevRun = 0;
   for (let d = t - 1; d >= t - 3; d--) {
-    const r = dayRecord(history, isoOf(d));
-    if (r && (r.type === "LIFT" || r.type === "TRAVEL")) prevRun++;
+    if (REC.substantialTrainingDay(history, isoOf(d))) prevRun++;
     else break;
   }
   const maxRun = phase <= 1 ? 1 : 2;
@@ -555,6 +555,13 @@ export function planToday(history, todayISO, settings = {}, day = {}) {
   };
 }
 
+// Keep forecast evidence aligned with what the runner would save, without inventing actual sets.
+function projectedWorkout(p) {
+  const planned = p.blocks.flatMap(b => b.items.map(i => ({ ex: i.ex, sets: i.sets, reps: i.reps, rir: i.rir ?? p.rir, hold: !!i.hold, optional: !!(b.optional || i.optional) })));
+  return { recovery: !!p.recovery, deload: !!p.deload, ramp: p.ramp || null, rir: p.rirText,
+    plannedSets: p.plannedSets, planned, sets: [] };
+}
+
 // The plan ahead, for peeking: each day as the planner would set it if every planned day before it
 // were done as planned. A forecast, not a promise; tomorrow is re-planned from what really happened.
 export function projectPlan(history, fromISO, settings, days = 28, firstDay = {}) {
@@ -572,7 +579,12 @@ export function projectPlan(history, fromISO, settings, days = 28, firstDay = {}
     }
     out.push({ ...row, type: t.type, session: t.session });
     const base = { id: `proj-${iso}`, status: "done", date: iso, start: `${iso}T07:00:00`, projected: true };
-    if (t.type === "LIFT") hist.push({ ...base, kind: t.session === "TRAVEL" ? "travel" : "lift", session: t.session, recovery: t.session === "GYM_LIGHT", sets: [] });
+    if (t.type === "LIFT") {
+      const p = t.session === "TRAVEL"
+        ? { plannedSets: TRAVEL.rounds * TRAVEL.items.length, blocks: [{ items: TRAVEL.items.map(i => ({ ex: i.ex, sets: TRAVEL.rounds })) }] }
+        : prescribe(t.session, hist, { todayISO: iso, phase: plan.phase, ramp: plan.ramp, deload: plan.deload?.deload, settings, recovery: plan.recovery });
+      hist.push({ ...base, kind: t.session === "TRAVEL" ? "travel" : "lift", session: t.session, ...projectedWorkout(p) });
+    }
     else if (t.type === "EASY" || t.type === "INTERVALS") hist.push({ ...base, kind: "cardio", mode: t.type === "INTERVALS" ? "intervals" : "easy", minutes: 40 });
   }
   return out;
@@ -617,7 +629,8 @@ export function suggestLoad(exId, history, range, ctx) {
 export function nextSlots(history, rec, settings, days = 16) {
   const others = history.filter((r) => r.id !== rec.id);
   // A session still running counts as done: that is what the promise is for.
-  const now = [...others, isDone(rec) ? rec : { id: rec.id, kind: "lift", status: "done", date: rec.date, start: rec.start, session: rec.session, sets: [], projected: true }];
+  const forecast = rec.plan ? projectedWorkout(rec.plan) : { planned: rec.planned || [], plannedSets: rec.plannedSets, sets: [] };
+  const now = [...others, isDone(rec) ? rec : { ...rec, ...forecast, recovery: !!(rec.recovery || forecast.recovery), status: "done", projected: true }];
   const out = {};
   for (const d of projectPlan(now, rec.date, settings, days)) {
     if (d.date <= rec.date || d.type !== "LIFT" || d.deload || !SESSIONS[d.session]) continue;

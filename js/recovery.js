@@ -26,20 +26,53 @@ export function musclesFor(id) {
 }
 export const completedSets = (r) => (r.sets || []).filter(s => s.done && !s.warm && s.r > 0);
 
+function trainingDose(r, includeOptional = false) {
+  if (r.projected) {
+    const planned = r.planned || r.plan?.blocks?.flatMap(b => b.items.map(i => ({ ...i, optional: b.optional || i.optional }))) || [];
+    const items = planned.filter(p => (includeOptional || !p.optional) && Number(p.sets) > 0 && p.ex);
+    return { sets: items.reduce((n, p) => n + Math.floor(Number(p.sets)), 0), exercises: new Set(items.map(p => p.ex)) };
+  }
+  const sets = completedSets(r).filter(s => includeOptional || !s.opt);
+  return { sets: sets.length, exercises: new Set(sets.map(s => s.ex)) };
+}
+const substantialDose = dose => dose.sets >= 4 && dose.exercises.size >= 3;
+
+// A few accessory sets affect those muscles, not the whole-body consecutive-day limit.
+// Aggregate the day's actual work so splitting an extra workout into records changes nothing.
+export function substantialTrainingDay(history, date) {
+  const dose = { sets: 0, exercises: new Set() };
+  for (const r of history) {
+    if (r.date !== date || r.status !== "done" || !["lift", "travel"].includes(r.kind) || r.recovery || r.plan?.recovery || r.session === "GYM_LIGHT") continue;
+    const work = trainingDose(r, true);
+    dose.sets += work.sets;
+    for (const ex of work.exercises) dose.exercises.add(ex);
+  }
+  return substantialDose(dose);
+}
+
 // A meaningful dose is required to advance a phase, not just tapping Finish. Forecast records
 // explicitly model the full planned dose; they are never stored as actual training.
 export function qualifyingLift(r) {
-  if (!r || r.kind !== "lift" || r.status !== "done" || r.supplemental || r.recovery || r.session === "GYM_LIGHT") return false;
-  if (r.projected) return true;
-  const sets = completedSets(r).filter(s => !s.opt);
+  if (!r || r.kind !== "lift" || r.status !== "done" || r.supplemental || r.recovery || r.plan?.recovery || r.session === "GYM_LIGHT") return false;
+  const dose = trainingDose(r);
   const planned = Number(r.plannedSets) || (r.planned || []).filter(p => !p.optional).reduce((n, p) => n + (p.sets || 0), 0);
-  return sets.length >= 4 && new Set(sets.map(s => s.ex)).size >= 3 && (!planned || sets.length >= Math.ceil(planned * 0.75));
+  return substantialDose(dose) && (!planned || dose.sets >= Math.ceil(planned * 0.75));
 }
 
 export function clearance(settings, kind, today) {
   const c = settings.clearances?.[kind];
   const hold = settings.healthHolds?.[kind];
-  return c?.status === "cleared" && c?.source === "clinician" && c.date <= today && (!hold?.since || c.date >= hold.since);
+  if (c?.status !== "cleared") return false;
+  // A reported clinician decision is separate from a symptom-free self-check. If the
+  // assessment date is unknown, retain that uncertainty and tie the report to the
+  // specific hold reviewed; a later hold cannot inherit this decision.
+  if (c.source === "user_reported_clinician") {
+    return /^\d{4}-\d{2}-\d{2}$/.test(c.reportedDate || "") && c.reportedDate <= today
+      && c.noExerciseRestrictions === true && c.reviewedHoldSince === (hold?.since || null)
+      && (!hold?.since || c.reportedDate >= hold.since);
+  }
+  return c.source === "clinician" && /^\d{4}-\d{2}-\d{2}$/.test(c.date || "")
+    && c.date <= today && (!hold?.since || c.date >= hold.since);
 }
 
 export function fatigueState(history, today) {
@@ -80,7 +113,7 @@ export function readiness(history, today, settings = {}, day = {}) {
   const rolling = {};
   let run = 0;
   for (let k = 1; k <= 3; k++) {
-    const found = history.some(r => ["lift", "travel"].includes(r.kind) && r.status === "done" && !r.recovery && age(today, r.date) === k && (r.projected || completedSets(r).length));
+    const found = substantialTrainingDay(history, new Date(Date.parse(`${today}T00:00:00Z`) - k * 864e5).toISOString().slice(0, 10));
     if (!found) break;
     run++;
   }

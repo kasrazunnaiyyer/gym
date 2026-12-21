@@ -21,7 +21,7 @@ import { FACTS } from "./facts.js";
 import { $, $$, esc, thumb, imgSrc, kg, mmss, restText, repRange, toast, openSheet, closeSheet, confirmSheet, sheetOpen, SVG, plural, guardBack, unguardBack, shortDate } from "./ui.js";
 import { merge as mergeLogs, sameContent } from "./merge.js";
 
-const APP_VERSION = "1.15.0";
+const APP_VERSION = "1.16.0";
 let db = S.load();
 const ui = { tab: "today", finish: null, installPrompt: null, lib: "all", lastPull: 0 };
 const params = new URLSearchParams(location.search);
@@ -519,8 +519,9 @@ function renderPlan() {
       <div class="muted small">A forecast: if a day goes differently, the days after it move. The app always re-plans from what you actually did.</div></div>
     ${plan.phase >= 1 ? meterCard(plan) : ""}
     <div class="card" style="display:grid;gap:10px"><span class="eyebrow">How the plan works</span>
-      <ul class="reasons" style="margin:0"><li>Four lifting days a week, from Sunday, and two cardio days.${E.settingsWithDefaults(settings()).thuClosed ? " Thursday is always cardio without the gym." : ""}</li><li>Miss a day and the week re-plans itself. Nothing is lost; just open the app.</li><li>Back after a break: the weights drop for you, then climb back over a few sessions.</li><li>Every eighth week is lighter (a deload), so the body catches up, and you record three check numbers.</li></ul>
-      <button class="btn quiet small" style="justify-self:start;padding:0;min-height:30px" data-act="explain" data-k="how">How each day is chosen ›</button></div>
+      <ul class="reasons" style="margin:0"><li>Three full-body lifting days during re-entry, then four upper/lower days with two cardio days.${E.settingsWithDefaults(settings()).thuClosed ? " Thursday is always cardio without the gym." : ""}</li><li>Miss a day and the week re-plans itself. Nothing is lost; just open the app.</li><li>Back after a break: the weights drop for you, then climb back over a few sessions.</li><li>Every eighth week is lighter (a deload), so the body catches up, and you record three check numbers.</li></ul>
+      <button class="btn quiet small" style="justify-self:start;padding:0;min-height:30px" data-act="explain" data-k="how">How each day is chosen ›</button>
+      <button class="btn quiet small" style="justify-self:start;padding:0;min-height:30px" data-act="explain" data-k="basis">What this programme is based on ›</button></div>
   </section>`;
 }
 
@@ -1214,6 +1215,10 @@ function mobilitySheet() {
 function explainSheet(k) {
   const tiers = GAP_TIERS.map((g) => `<li><b>${g.from}${g.to > 9000 ? "+" : `–${g.to}`} days:</b> ${esc(g.message || "Carry on as planned.")}</li>`).join("");
   const body = {
+    basis: `<h2>What this programme is based on</h2>
+      <p>A custom strength and physique programme: full-body sessions build consistency and tolerance, then an upper/lower split spreads more work across the week. Cardio and mobility support broader fitness goals.</p>
+      <p>The research foundation is the <a href="https://pubmed.ncbi.nlm.nih.gov/41843416/" target="_blank" rel="noopener noreferrer">2026 ACSM position stand</a>, an overview of 137 systematic reviews. It supports progressive resistance training, challenging effort and sufficient weekly volume. Higher weekly volume, around 10 sets per muscle, can enhance growth; a lower starting dose can still be useful. Maximum weights and failure on every set are not required.</p>
+      <p>The exact exercise selection, phase milestones and recovery cutoffs are coaching choices. This complete app algorithm has not been tested as a programme in a clinical trial. Your logged performance and check-ins determine how the plan adjusts.</p>`,
     how: `<h2>How today is chosen</h2>
       <p>Every time you open the app it looks at what you logged and plans the rest of the week: the lifts still owed, the cardio, and the days left until Saturday. A week runs from Sunday and starts with an upper-body session. You never lift three days in a row. A missed lift moves to the next free day; if none is left that keeps Sunday free for lifting, the week takes one lift fewer.</p>
       <div><h4>After a gap</h4><ul>${tiers}</ul></div>
@@ -1231,7 +1236,7 @@ function explainSheet(k) {
       <li><b>After a break</b> of 5 to 10 days: the same weights, with a rep more left in each set. Up to 8 weeks off: lighter for a few sessions, then back to your weights from before it. Longer: the program starts again at about two thirds of your weights and builds back up.</li>
       <li><b>First time</b> on an exercise: a light guess from your body weight. The first set corrects it.</li></ul>
       <p>The app learns the weights your gym really has from what you log, in kg or lb. Assisted pull-ups run the other way: progress means less assistance.</p>`,
-    sets: `<h2>Why count hard sets</h2><p>Muscle growth follows the number of hard sets each muscle gets per week, up to a point. The plan gives each muscle 10 to 20 a week, split over at least two days. The bars fill as you log sets.</p>`,
+    sets: `<h2>Why count working sets</h2><p>Weekly volume is one part of muscle growth, alongside effort, progression and recovery. Re-entry starts with fewer sets; the later programme gives priority areas more work. Around 10 weekly sets per muscle is a useful research benchmark, not a requirement to hit immediately.</p><p>The bars count logged working sets. They do not prove that every set was hard enough or that a muscle has recovered.</p>`,
     intervals: `<h2>The 4×4</h2><p>Ten minutes easy, then four bouts of four minutes hard with three minutes easy between, then five minutes cool-down: 40 minutes in all. Hard means you can only say a few words. It is one of the best-studied ways to raise aerobic fitness.</p><p class="muted small">It stays off until you mark it cleared in Settings.</p>`,
     mobility: null,
     travel: `<h2>Room circuit</h2><p>When there is no gym: ${TRAVEL.rounds} rounds of ${TRAVEL.items.length} movements with no rest inside a round and ${TRAVEL.restBetween} seconds after it. It keeps the habit and the muscle while you travel. It does not use up the next gym session.</p>
